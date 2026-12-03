@@ -2,6 +2,8 @@ use editorconfig_parser::{EditorConfig, EditorConfigProperty, EndOfLine, IndentS
 use serde::Deserialize;
 use std::path::PathBuf;
 
+use crate::frontend::{CursorShape, CursorStyle};
+
 /// Editor configuration.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -68,6 +70,11 @@ pub struct Config {
 	/// is read as seconds; `false` is the same as "none".
 	#[serde(deserialize_with = "deserialize_autosave")]
 	pub autosave: String,
+	/// Window font family for `dan --gui`. Empty picks the platform's monospace
+	/// font (Menlo, Consolas, DejaVu Sans Mono). The terminal ignores this.
+	pub gui_font_family: String,
+	/// Window font size in points for `dan --gui`. The terminal ignores this.
+	pub gui_font_size: f32,
 }
 
 /// Parsed form of `Config::scrollbar`.
@@ -110,22 +117,24 @@ impl Default for Config {
 			scrollbar: "scrolling".to_string(),
 			watch_files: true,
 			autosave: "none".to_string(),
+			gui_font_family: String::new(),
+			gui_font_size: 14.0,
 		}
 	}
 }
 
 impl Config {
-	/// Map `cursor_style` + `cursor_blink` to a crossterm cursor style.
+	/// Resolve `cursor_style` + `cursor_blink` to a cursor style.
 	/// Unknown styles behave as `"block"`.
-	pub fn terminal_cursor_style(&self) -> crossterm::cursor::SetCursorStyle {
-		use crossterm::cursor::SetCursorStyle;
-		match (self.cursor_style.as_str(), self.cursor_blink) {
-			("line", false) => SetCursorStyle::SteadyBar,
-			("line", true) => SetCursorStyle::BlinkingBar,
-			("underscore", false) => SetCursorStyle::SteadyUnderScore,
-			("underscore", true) => SetCursorStyle::BlinkingUnderScore,
-			(_, false) => SetCursorStyle::SteadyBlock,
-			(_, true) => SetCursorStyle::BlinkingBlock,
+	pub fn resolved_cursor_style(&self) -> CursorStyle {
+		let shape = match self.cursor_style.as_str() {
+			"line" => CursorShape::Bar,
+			"underscore" => CursorShape::Underscore,
+			_ => CursorShape::Block,
+		};
+		CursorStyle {
+			shape,
+			blink: self.cursor_blink,
 		}
 	}
 
@@ -318,7 +327,10 @@ fn deserialize_autosave<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String
 mod tests {
 	use super::*;
 
-	use crossterm::cursor::SetCursorStyle;
+
+	fn cs(shape: CursorShape, blink: bool) -> CursorStyle {
+		CursorStyle { shape, blink }
+	}
 
 	#[test]
 	fn autosave_defaults_off() {
@@ -362,7 +374,7 @@ mod tests {
 		assert_eq!(c.cursor_style, "block");
 		assert!(!c.cursor_blink);
 		assert_eq!(c.cursor_color, None);
-		assert_eq!(c.terminal_cursor_style(), SetCursorStyle::SteadyBlock);
+		assert_eq!(c.resolved_cursor_style(), cs(CursorShape::Block, false));
 		assert_eq!(c.cursor_color_rgb(), None);
 	}
 
@@ -377,20 +389,20 @@ mod tests {
 		.unwrap();
 		assert_eq!(c.cursor_style, "line");
 		assert!(c.cursor_blink);
-		assert_eq!(c.terminal_cursor_style(), SetCursorStyle::BlinkingBar);
+		assert_eq!(c.resolved_cursor_style(), cs(CursorShape::Bar, true));
 	}
 
 	#[test]
-	fn terminal_cursor_style_mapping_table() {
+	fn resolved_cursor_style_mapping_table() {
 		let cases = [
-			("block", false, SetCursorStyle::SteadyBlock),
-			("block", true, SetCursorStyle::BlinkingBlock),
-			("line", false, SetCursorStyle::SteadyBar),
-			("line", true, SetCursorStyle::BlinkingBar),
-			("underscore", false, SetCursorStyle::SteadyUnderScore),
-			("underscore", true, SetCursorStyle::BlinkingUnderScore),
-			("nope", false, SetCursorStyle::SteadyBlock),
-			("nope", true, SetCursorStyle::BlinkingBlock),
+			("block", false, cs(CursorShape::Block, false)),
+			("block", true, cs(CursorShape::Block, true)),
+			("line", false, cs(CursorShape::Bar, false)),
+			("line", true, cs(CursorShape::Bar, true)),
+			("underscore", false, cs(CursorShape::Underscore, false)),
+			("underscore", true, cs(CursorShape::Underscore, true)),
+			("nope", false, cs(CursorShape::Block, false)),
+			("nope", true, cs(CursorShape::Block, true)),
 		];
 		for (style, blink, expected) in cases {
 			let c = Config {
@@ -399,7 +411,7 @@ mod tests {
 				..Config::default()
 			};
 			assert_eq!(
-				c.terminal_cursor_style(),
+				c.resolved_cursor_style(),
 				expected,
 				"style={style:?} blink={blink}"
 			);

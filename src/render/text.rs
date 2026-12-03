@@ -1,4 +1,4 @@
-use crossterm::style::Color;
+use crate::frontend::Color;
 
 use super::Viewport;
 use crate::editor::layout::{self, WrapOptions};
@@ -30,7 +30,6 @@ fn whitespace_marker(ch: char, show: bool) -> (char, bool) {
 	}
 }
 
-/// Convert a syntect RGBA color to a crossterm Color.
 /// Build a per-char foreground color map for one buffer line using syntect.
 ///
 /// Returns a Vec with one `Color` per character in `line_text` (excluding
@@ -523,8 +522,7 @@ mod tests {
 			e.buffer_mut().text = TextRope::from_str("a\nb\nc\n");
 			e.buffer_mut().change_marks.insert(1, MarkKind::External);
 			e.buffer_mut().change_marks.insert(2, MarkKind::Conflict);
-			let mut out: Vec<u8> = Vec::new();
-			crate::render::render(&mut e, &mut out).unwrap();
+			crate::render::compose_frame(&mut e);
 			let scr = e.last_screen.as_ref().unwrap();
 			let w = scr.width as usize;
 			assert_ne!(scr.grid[0].bg, e.theme.external_change_bg, "wrap={wrap}");
@@ -544,8 +542,7 @@ mod tests {
 		e.config.syntax_highlight = true;
 		e.buffer_mut().file_path = Some(PathBuf::from("test.md"));
 		e.buffer_mut().text = TextRope::from_str("*italic text*\nplain second line\n");
-		let mut out: Vec<u8> = Vec::new();
-		crate::render::render(&mut e, &mut out).unwrap();
+		crate::render::compose_frame(&mut e);
 		let scr = e.last_screen.as_ref().unwrap();
 		let w = scr.width as usize;
 		let h = scr.height as usize;

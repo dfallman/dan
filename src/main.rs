@@ -23,6 +23,7 @@ mod config;
 mod atomic_io;
 mod crash;
 mod editor;
+mod frontend;
 mod input;
 mod palette;
 pub mod recovery;
@@ -32,9 +33,8 @@ mod syntax;
 mod theme_detect;
 pub mod ui;
 mod utils;
-mod terminal_guard;
 
-use crossterm::event::{self, Event};
+use crossterm::event;
 
 use std::env;
 use std::io::{self, BufWriter};
@@ -180,7 +180,7 @@ fn emergency_terminal_restore() {
 		"\x1b[0m",     // reset colours + attributes
 		"\x1b[?25h",   // show cursor
 	));
-	if crate::terminal_guard::cursor_color_was_applied() {
+	if crate::frontend::term::guard::cursor_color_was_applied() {
 		restore.push_str("\x1b]112\x07");
 	}
 	restore.push_str("\x1b[?1049l"); // leave alternate screen
@@ -221,36 +221,25 @@ fn main() -> io::Result<()> {
 		}
 	}
 
-	let mut editor = Editor::new();
+	// `dan --gui [file]` opens a window instead of using the terminal.
+	#[cfg(feature = "gui")]
+	if args.get(1).map(String::as_str) == Some("--gui") {
+		let file_args: Vec<String> = args[2..].to_vec();
+		let shutdown_signal = install_signal_shutdown_flag()?;
+		return frontend::gui::run(file_args, shutdown_signal);
+	}
 
-	// Open file(s) from arguments
-	if args.len() > 1 {
-		let path = Path::new(&args[1]);
-		if path.exists() {
-			if let Err(e) = editor.open_file(path) {
-				eprintln!("dan: Could not open '{}': {}", path.display(), e);
-				std::process::exit(1);
-			}
-		} else {
-			// Create a new buffer with the target path for saving. Stored
-			// absolute so identity checks and the recent list don't depend
-			// on the directory dan was launched from.
-			editor.buffer_mut().file_path = Some(crate::utils::absolute_path(path));
-			editor.config.apply_editorconfig(path); // Apply layout rules perfectly even for new files!
-			editor.set_status(format!("[New File] {}", args[1]));
-			// Swap + lock keyed to the target so autosave / crash recovery
-			// cover edits to a not-yet-existing file (P0-1), and a swap left
-			// by a crash before its first save is offered, not overwritten.
-			editor.attach_swap(path);
-		}
-	} else {
-		// No file argument: greet the user with the palette open. The startup
-		// scratch [Untitled] is still there as a placeholder, but it's hidden
-		// behind the palette and gets auto-disposed as soon as the user picks
-		// a file or "New buffer" — so they never see a stray buffer they
-		// didn't ask for.
-		editor.set_status("dan's text editor | ^Q to quit");
-		editor.execute(crate::editor::commands::Command::PaletteOpen);
+	let mut editor = Editor::new();
+	// Size the editor before opening files: anything that lays out text
+	// before the first frame (wrapping, jump-to-line) needs the real size.
+	if let Ok((cols, rows)) = crossterm::terminal::size() {
+		editor.terminal_width = cols;
+		editor.terminal_height = rows;
+	}
+
+	if let Err(msg) = open_from_args(&mut editor, &args[1..]) {
+		eprintln!("{msg}");
+		std::process::exit(1);
 	}
 
 	// Install signal handlers BEFORE entering raw mode so a signal arriving
@@ -291,7 +280,7 @@ fn main() -> io::Result<()> {
 			&mut stdout,
 			crossterm::cursor::SetCursorStyle::DefaultUserShape,
 		);
-		if crate::terminal_guard::cursor_color_was_applied() {
+		if crate::frontend::term::guard::cursor_color_was_applied() {
 			use std::io::Write;
 			let _ = stdout.write_all(b"\x1b]112\x07");
 			let _ = stdout.flush();
@@ -313,7 +302,7 @@ fn main() -> io::Result<()> {
 	}));
 
 	// Set up terminal (restored automatically by TerminalGuard on drop).
-	let mut terminal = terminal_guard::TerminalGuard::enter(editor.config.mouse)?;
+	let mut terminal = frontend::term::guard::TerminalGuard::enter(editor.config.mouse)?;
 	if let Some(rgb) = editor.config.cursor_color_rgb() {
 		terminal.apply_cursor_color(rgb)?;
 	}
@@ -335,6 +324,47 @@ fn main() -> io::Result<()> {
 	// Main loop
 	let result = run_loop(&mut editor, writer, &shutdown_signal);
 
+	finish_session(&mut editor);
+
+	result
+}
+
+/// Open the file named on the command line (`args` excludes the program
+/// name), or greet the user with the palette when there is none. Shared by
+/// every frontend. `Err` carries the message to show before exiting.
+fn open_from_args(editor: &mut Editor, args: &[String]) -> Result<(), String> {
+	if let Some(arg) = args.first() {
+		let path = Path::new(arg);
+		if path.exists() {
+			if let Err(e) = editor.open_file(path) {
+				return Err(format!("dan: Could not open '{}': {}", path.display(), e));
+			}
+		} else {
+			// Create a new buffer with the target path for saving. Stored
+			// absolute so identity checks and the recent list don't depend
+			// on the directory dan was launched from.
+			editor.buffer_mut().file_path = Some(crate::utils::absolute_path(path));
+			editor.config.apply_editorconfig(path); // Apply layout rules perfectly even for new files!
+			editor.set_status(format!("[New File] {}", arg));
+			// Swap + lock keyed to the target so autosave / crash recovery
+			// cover edits to a not-yet-existing file (P0-1), and a swap left
+			// by a crash before its first save is offered, not overwritten.
+			editor.attach_swap(path);
+		}
+	} else {
+		// No file argument: greet the user with the palette open. The startup
+		// scratch [Untitled] is still there as a placeholder, but it's hidden
+		// behind the palette and gets auto-disposed as soon as the user picks
+		// a file or "New buffer" — so they never see a stray buffer they
+		// didn't ask for.
+		editor.set_status("dan's text editor | ^Q to quit");
+		editor.execute(crate::editor::commands::Command::PaletteOpen);
+	}
+	Ok(())
+}
+
+/// End-of-session cleanup shared by every frontend, once the loop has ended.
+fn finish_session(editor: &mut Editor) {
 	editor.shutdown_async_work();
 
 	// Flush recent-files to disk on shutdown — synchronous so the write
@@ -355,8 +385,6 @@ fn main() -> io::Result<()> {
 			}
 		}
 	}
-
-	result
 }
 
 fn run_loop(
@@ -375,7 +403,7 @@ fn run_loop(
 			break;
 		}
 
-		render::render(editor, writer)?;
+		frontend::term::render(editor, writer)?;
 
 		if editor.should_quit {
 			break;
@@ -399,7 +427,7 @@ fn run_loop(
 			// frame to vanish, without waiting for the next keystroke.
 			let now = std::time::Instant::now();
 			if did_work || editor.scrollbar_needs_redraw(now) {
-				render::render(editor, writer)?;
+				frontend::term::render(editor, writer)?;
 			}
 
 			let any_formatting = editor.buffers.iter().any(|b| b.fmt_rx.is_some());
@@ -420,47 +448,17 @@ fn run_loop(
 			}
 		};
 
-		if matches!(evt, Event::Key(_) | Event::Paste(_))
-			&& editor.mode != crate::editor::mode::Mode::Searching
-			&& editor.mode != crate::editor::mode::Mode::ConfirmQuit
-			&& editor.mode != crate::editor::mode::Mode::SaveAs
-			&& editor.mode != crate::editor::mode::Mode::Palette
-			&& editor.mode != crate::editor::mode::Mode::RecoverSwap
-			&& editor.mode != crate::editor::mode::Mode::ConfirmExternalConflict
-		{
-			editor.clear_status();
-			editor.clear_info_banner();
+		if let Some(evt) = frontend::term::convert_event(&evt) {
+			input::handle_event(editor, &evt);
 		}
-
-		// Handle resize events directly (not routed through Command).
-		if let Event::Resize(w, h) = evt {
-			editor.handle_resize(w, h);
-		}
-
-		let cmd = input::map_event(&evt, editor.mode);
-		editor.execute(cmd);
 
 		// Drain extra buffered events with a 5ms micro-timeout so a burst
 		// of key events (fast typing, continuous scrolling) collapses into
 		// one render pass.
 		while event::poll(Duration::from_millis(5))? {
-			let evt = event::read()?;
-			if matches!(evt, Event::Key(_) | Event::Paste(_))
-				&& editor.mode != crate::editor::mode::Mode::Searching
-				&& editor.mode != crate::editor::mode::Mode::ConfirmQuit
-				&& editor.mode != crate::editor::mode::Mode::SaveAs
-				&& editor.mode != crate::editor::mode::Mode::Palette
-				&& editor.mode != crate::editor::mode::Mode::RecoverSwap
-				&& editor.mode != crate::editor::mode::Mode::ConfirmExternalConflict
-			{
-				editor.clear_status();
-				editor.clear_info_banner();
+			if let Some(evt) = frontend::term::convert_event(&event::read()?) {
+				input::handle_event(editor, &evt);
 			}
-			if let Event::Resize(w, h) = evt {
-				editor.handle_resize(w, h);
-			}
-			let cmd = input::map_event(&evt, editor.mode);
-			editor.execute(cmd);
 		}
 
 		// Refresh the crash registry so the panic hook can rescue the latest

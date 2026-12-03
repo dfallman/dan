@@ -37,6 +37,15 @@ serde_json = "1.0"
 regex = "1"
 similar = "3"
 
+# Windowed frontend (`dan --gui`), only with `--features gui`.
+winit = { version = "0.30", optional = true }
+softbuffer = { version = "0.4", optional = true }
+cosmic-text = { version = "0.19", optional = true }
+
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.3"
 libc = "0.2"
+
+[features]
+# Build the windowed frontend: `cargo build --features gui`, run `dan --gui`.
+gui = ["dep:winit", "dep:softbuffer", "dep:cosmic-text"]

@@ -3,11 +3,7 @@ pub mod chrome;
 pub mod scrollbar;
 pub mod text;
 
-use crossterm::{
-	style::Color,
-	terminal,
-};
-use std::io::{self, Write};
+use crate::frontend::Color;
 
 use crate::editor::layout;
 use crate::editor::mode::Mode;
@@ -25,7 +21,7 @@ pub struct Viewport {
 }
 
 /// Count overlay rows (help / prompt / info banner) for the given size.
-/// Used by render and by mouse hit-testing (which must not call `terminal::size`).
+/// Used by compose and by mouse hit-testing.
 pub fn overlay_rows_for(editor: &Editor, width: u16, height: u16) -> u16 {
 	let mut overlay: u16 = 0;
 	if let Some(prompt_windows) = chrome::build_prompt(editor, width, height) {
@@ -41,11 +37,10 @@ pub fn overlay_rows_for(editor: &Editor, width: u16, height: u16) -> u16 {
 }
 
 impl Viewport {
-	/// Query the actual terminal size and sync the editor's cached values.
-	pub fn from_editor(editor: &mut Editor) -> Self {
-		let (w, h) = terminal::size().unwrap_or((editor.terminal_width, editor.terminal_height));
-		editor.terminal_width = w;
-		editor.terminal_height = h;
+	/// Build from the editor's current size. The frontend keeps that size up
+	/// to date (the terminal frontend asks the tty before every frame).
+	pub fn from_editor(editor: &Editor) -> Self {
+		let (w, h) = (editor.terminal_width, editor.terminal_height);
 		// Status bar is always 1 row — it never changes.
 		let chrome: u16 = 1;
 		let overlay = overlay_rows_for(editor, w, h);
@@ -79,8 +74,17 @@ fn line_number_width(total_lines: usize) -> usize {
 	}
 }
 
-/// Render the full editor frame to the terminal.
-pub fn render<W: Write>(editor: &mut Editor, w: &mut W) -> io::Result<()> {
+/// Compose the next frame and store it in `editor.last_screen`, returning the
+/// frame it replaces. A frontend then presents the new frame, using the
+/// returned one to redraw only what changed. No I/O happens here.
+pub fn compose_frame(editor: &mut Editor) -> Option<buffer::ScreenBuffer> {
+	let screen = compose(editor);
+	editor.last_screen.replace(screen)
+}
+
+/// Lay the editor out into a fresh grid of cells. Also settles scrolling so
+/// the cursor stays visible, which is why it takes `&mut Editor`.
+fn compose(editor: &mut Editor) -> buffer::ScreenBuffer {
 	editor.buffer_mut().sync_change_marks();
 	let vp = Viewport::from_editor(editor);
 	let text_height = vp.text_height() as usize;
@@ -374,7 +378,7 @@ pub fn render<W: Write>(editor: &mut Editor, w: &mut W) -> io::Result<()> {
 		screen.term_cursor_x = cx;
 		screen.term_cursor_y = cy;
 		screen.hide_cursor = false;
-		screen.cursor_style = editor.config.terminal_cursor_style();
+		screen.cursor_style = editor.config.resolved_cursor_style();
 	} else if matches!(editor.mode, Mode::ReplacingStep) {
 		// hide cursor during step evaluations specifically
 		screen.hide_cursor = true;
@@ -437,21 +441,10 @@ pub fn render<W: Write>(editor: &mut Editor, w: &mut W) -> io::Result<()> {
 		screen.term_cursor_y = screen_y;
 		screen.hide_cursor = false;
 
-		screen.cursor_style = editor.config.terminal_cursor_style();
+		screen.cursor_style = editor.config.resolved_cursor_style();
 	}
 
-	// -- Execution Front/Back Matrix Flush --
-	if let Some(ref old_screen) = editor.last_screen {
-		screen.diff(old_screen, w)?;
-	} else {
-		// No bounds to diff against (initial load)
-		let empty = buffer::ScreenBuffer::new(0, 0);
-		screen.diff(&empty, w)?;
-	}
-
-	editor.last_screen = Some(screen);
-
-	Ok(())
+	screen
 }
 
 #[cfg(test)]
@@ -487,7 +480,7 @@ mod tests {
 	#[test]
 	fn shift_select_down_scrolls_viewport() {
 		// Enough lines that the head leaves the first page even on a tall
-		// terminal (render() syncs size from the real tty via Viewport::from_editor).
+		// terminal (the terminal frontend syncs size from the real tty before composing).
 		let lines: Vec<String> = (0..80).map(|i| format!("line{i}")).collect();
 		let line_refs: Vec<&str> = lines.iter().map(|s| s.as_str()).collect();
 		let mut e = editor_with_lines(&line_refs, 40, 10);
@@ -502,8 +495,7 @@ mod tests {
 		assert!(e.has_selection());
 		assert_eq!(e.buffer().cursors.cursor().line, 50);
 
-		let mut out: Vec<u8> = Vec::new();
-		render(&mut e, &mut out).unwrap();
+		crate::render::compose_frame(&mut e);
 
 		assert!(e.has_selection(), "selection must survive Shift+↓");
 		assert_eq!(e.buffer().cursors.cursor().line, 50);
@@ -538,8 +530,7 @@ mod tests {
 		e.execute(Command::ScrollViewportDown);
 		assert_eq!(e.buffer().scroll_y, 2);
 
-		let mut out: Vec<u8> = Vec::new();
-		render(&mut e, &mut out).unwrap();
+		crate::render::compose_frame(&mut e);
 
 		assert!(e.has_selection());
 		assert_eq!(

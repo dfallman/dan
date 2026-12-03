@@ -20,7 +20,6 @@ use crate::config::Config;
 use crate::editor::mode::Mode;
 use crate::syntax::Highlighter;
 
-use crossterm::terminal;
 use std::io;
 
 /// Cap on the background-walked project file index. A huge monorepo would
@@ -178,16 +177,31 @@ fn system_clipboard() -> Option<arboard::Clipboard> {
 }
 
 impl Editor {
+	/// An editor themed for the terminal's background, detected from the
+	/// environment or by asking the terminal.
 	pub fn new() -> Self {
-		let (tw, th) = terminal::size().unwrap_or((80, 24));
+		Self::new_with_background(None)
+	}
+
+	/// An editor themed for `background`. `None` detects it from the terminal;
+	/// a frontend that knows the answer (a window reads the OS appearance)
+	/// passes it, and nothing is sent to the terminal.
+	pub fn new_with_background(background: Option<crate::theme_detect::BgKind>) -> Self {
+		// Placeholder size until the frontend reports the real one.
+		let (tw, th) = (80, 24);
 		let config = Config::load();
-		
+
 		// Prefer COLORFGBG; OSC only when theme is "default" and env is missing.
 		// See `theme_detect` and the stdin drain in main.rs.
-		let allow_osc = config.theme == "default";
-		let detected = crate::theme_detect::detect_background(
-			crate::theme_detect::DetectOptions::from_env(allow_osc),
-		);
+		let detected = match background {
+			Some(bg) => crate::theme_detect::DetectResult {
+				bg,
+				osc_attempted: false,
+			},
+			None => crate::theme_detect::detect_background(
+				crate::theme_detect::DetectOptions::from_env(config.theme == "default"),
+			),
+		};
 		let (theme, is_light_bg) =
 			crate::theme_detect::resolve_themes(&config.theme, detected.bg);
 		let osc_attempted = detected.osc_attempted;
@@ -203,48 +217,7 @@ impl Editor {
 			.join()
 			.expect("Highlighter instantiation crashed");
 
-		if config.comments_are_italics {
-			use syntect::highlighting::{FontStyle, ScopeSelectors, StyleModifier, ThemeItem};
-			use std::str::FromStr;
-
-			if let Ok(scope) = ScopeSelectors::from_str("comment") {
-				highlighter.theme.scopes.push(ThemeItem {
-					scope,
-					style: StyleModifier {
-						foreground: None,
-						background: None,
-						font_style: Some(FontStyle::ITALIC),
-					},
-				});
-			}
-		}
-
-		// Force markdown emphasis scopes to render with the corresponding font style,
-		// regardless of whether the active theme defines font_style on these scopes.
-		// Mirrors the comments_are_italics pattern above.
-		{
-			use syntect::highlighting::{FontStyle, ScopeSelectors, StyleModifier, ThemeItem};
-			use std::str::FromStr;
-
-			let md_scopes: &[(&str, FontStyle)] = &[
-				("markup.bold", FontStyle::BOLD),
-				("markup.italic", FontStyle::ITALIC),
-				("markup.heading", FontStyle::BOLD),
-				("markup.underline", FontStyle::UNDERLINE),
-			];
-			for (sel, fs) in md_scopes {
-				if let Ok(scope) = ScopeSelectors::from_str(sel) {
-					highlighter.theme.scopes.push(ThemeItem {
-						scope,
-						style: StyleModifier {
-							foreground: None,
-							background: None,
-							font_style: Some(*fs),
-						},
-					});
-				}
-			}
-		}
+		customize_theme(&mut highlighter.theme, &config);
 
 		// Startup scratch: untitled_seq = 1 (renders as plain "[Untitled]").
 		let mut scratch = Buffer::new();
@@ -305,6 +278,21 @@ impl Editor {
 			scrollbar_drag: None,
 			scrollbar_drawn_visible: false,
 		}
+	}
+
+	/// Re-theme for a new background, when a window's OS appearance switches
+	/// between light and dark. The editor chrome always follows; the syntax
+	/// colours follow only with `theme = "default"`, as at startup.
+	#[cfg(feature = "gui")]
+	pub fn set_background(&mut self, bg: crate::theme_detect::BgKind) {
+		let (name, is_light) = crate::theme_detect::resolve_themes(&self.config.theme, bg);
+		if self.config.theme == "default" {
+			let mut theme = Highlighter::load_theme(&name);
+			customize_theme(&mut theme, &self.config);
+			self.highlighter.theme = theme;
+			self.highlight_cache.borrow_mut().invalidate();
+		}
+		self.theme = std::sync::Arc::new(crate::ui::theme::Theme::default(is_light));
 	}
 
 	/// Create a fresh unpathed buffer with the next monotonic untitled_seq,
@@ -1048,6 +1036,53 @@ impl Default for Editor {
 	}
 }
 
+/// dan's additions to a syntax theme: italic comments (when configured) and
+/// Markdown emphasis drawn in its font style whatever the theme says.
+fn customize_theme(theme: &mut syntect::highlighting::Theme, config: &Config) {
+	if config.comments_are_italics {
+		use syntect::highlighting::{FontStyle, ScopeSelectors, StyleModifier, ThemeItem};
+		use std::str::FromStr;
+
+		if let Ok(scope) = ScopeSelectors::from_str("comment") {
+			theme.scopes.push(ThemeItem {
+				scope,
+				style: StyleModifier {
+					foreground: None,
+					background: None,
+					font_style: Some(FontStyle::ITALIC),
+				},
+			});
+		}
+	}
+
+	// Force markdown emphasis scopes to render with the corresponding font style,
+	// regardless of whether the active theme defines font_style on these scopes.
+	// Mirrors the comments_are_italics pattern above.
+	{
+		use syntect::highlighting::{FontStyle, ScopeSelectors, StyleModifier, ThemeItem};
+		use std::str::FromStr;
+
+		let md_scopes: &[(&str, FontStyle)] = &[
+			("markup.bold", FontStyle::BOLD),
+			("markup.italic", FontStyle::ITALIC),
+			("markup.heading", FontStyle::BOLD),
+			("markup.underline", FontStyle::UNDERLINE),
+		];
+		for (sel, fs) in md_scopes {
+			if let Ok(scope) = ScopeSelectors::from_str(sel) {
+				theme.scopes.push(ThemeItem {
+					scope,
+					style: StyleModifier {
+						foreground: None,
+						background: None,
+						font_style: Some(*fs),
+					},
+				});
+			}
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -1122,8 +1157,7 @@ mod tests {
 		// The bar must actually be painted in the next frame.
 		e.terminal_width = 100;
 		e.terminal_height = 30;
-		let mut out: Vec<u8> = Vec::new();
-		crate::render::render(&mut e, &mut out).unwrap();
+		crate::render::compose_frame(&mut e);
 		let screen = e.last_screen.as_ref().unwrap();
 		let mut all_text = String::new();
 		for row in 0..screen.height as usize {

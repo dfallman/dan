@@ -1,13 +1,43 @@
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
+use crate::frontend::{InputEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
 
 use crate::editor::commands::Command;
 use crate::editor::mode::Mode;
+use crate::editor::Editor;
 
-/// Map a crossterm event to an editor command.
+/// Apply one input event to the editor. Every frontend feeds its events
+/// through here, so status clearing and resize handling behave the same
+/// whatever is drawing the screen.
+pub fn handle_event(editor: &mut Editor, event: &InputEvent) {
+	// A key or paste dismisses the status line and info banner, except in
+	// modes whose prompt lives there.
+	if matches!(event, InputEvent::Key(_) | InputEvent::Paste(_))
+		&& !matches!(
+			editor.mode,
+			Mode::Searching
+				| Mode::ConfirmQuit
+				| Mode::SaveAs
+				| Mode::Palette
+				| Mode::RecoverSwap
+				| Mode::ConfirmExternalConflict
+		) {
+		editor.clear_status();
+		editor.clear_info_banner();
+	}
+
+	// Resize is handled directly, not routed through a Command.
+	if let InputEvent::Resize(w, h) = *event {
+		editor.handle_resize(w, h);
+	}
+
+	let cmd = map_event(event, editor.mode);
+	editor.execute(cmd);
+}
+
+/// Map an input event to an editor command.
 /// The current `mode` changes how keys are interpreted.
-pub fn map_event(event: &Event, mode: Mode) -> Command {
+pub fn map_event(event: &InputEvent, mode: Mode) -> Command {
 	match event {
-		Event::Key(key) => {
+		InputEvent::Key(key) => {
 			// Windows reports both Press and Release for every keystroke;
 			// acting on releases would double every key.
 			if key.kind == KeyEventKind::Release {
@@ -40,7 +70,7 @@ pub fn map_event(event: &Event, mode: Mode) -> Command {
 				_ => map_key(key),
 			}
 		}
-		Event::Paste(text) => {
+		InputEvent::Paste(text) => {
 			// Confirm / step dialogs have no text field — ignore paste so it
 			// cannot land in the document behind the prompt.
 			if matches!(
@@ -56,13 +86,13 @@ pub fn map_event(event: &Event, mode: Mode) -> Command {
 				Command::InsertString(text.clone())
 			}
 		}
-		Event::Mouse(me) => map_mouse(me, mode),
+		InputEvent::Mouse(me) => map_mouse(me, mode),
 		_ => Command::Noop,
 	}
 }
 
 fn map_mouse(me: &MouseEvent, mode: Mode) -> Command {
-	use crossterm::event::{MouseButton, MouseEventKind};
+	use crate::frontend::{MouseButton, MouseEventKind};
 	if mode == Mode::Palette {
 		return match me.kind {
 			MouseEventKind::Down(MouseButton::Left) => Command::PaletteClick {
@@ -411,17 +441,17 @@ fn map_palette_key(key: &KeyEvent) -> Command {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+	use crate::frontend::{KeyCode, KeyEvent, KeyModifiers};
 
-	fn key(code: KeyCode, mods: KeyModifiers) -> Event {
-		Event::Key(KeyEvent::new(code, mods))
+	fn key(code: KeyCode, mods: KeyModifiers) -> InputEvent {
+		InputEvent::Key(KeyEvent::new(code, mods))
 	}
 
-	fn key_release(code: KeyCode, mods: KeyModifiers) -> Event {
-		Event::Key(KeyEvent::new_with_kind(
+	fn key_release(code: KeyCode, mods: KeyModifiers) -> InputEvent {
+		InputEvent::Key(KeyEvent::new_with_kind(
 			code,
 			mods,
-			crossterm::event::KeyEventKind::Release,
+			crate::frontend::KeyEventKind::Release,
 		))
 	}
 
@@ -452,7 +482,7 @@ mod tests {
 		}
 	}
 
-	fn assert_map(cases: &[(&str, Event, Mode, Command)]) {
+	fn assert_map(cases: &[(&str, InputEvent, Mode, Command)]) {
 		for (label, event, mode, expected) in cases {
 			let got = map_event(event, *mode);
 			assert_eq!(
@@ -676,41 +706,41 @@ mod tests {
 		assert_map(&[
 			(
 				"paste",
-				Event::Paste("hello".into()),
+				InputEvent::Paste("hello".into()),
 				Mode::Editing,
 				Command::InsertString("hello".into()),
 			),
 			(
 				"paste in search routes to prompt",
-				Event::Paste("x".into()),
+				InputEvent::Paste("x".into()),
 				Mode::Searching,
 				Command::InsertString("x".into()),
 			),
 			(
 				"paste in goto routes to prompt",
-				Event::Paste("12".into()),
+				InputEvent::Paste("12".into()),
 				Mode::GoToLine,
 				Command::InsertString("12".into()),
 			),
 			(
 				"paste in confirm-quit is noop",
-				Event::Paste("x".into()),
+				InputEvent::Paste("x".into()),
 				Mode::ConfirmQuit,
 				Command::Noop,
 			),
 			(
 				"paste in replace-step is noop",
-				Event::Paste("x".into()),
+				InputEvent::Paste("x".into()),
 				Mode::ReplacingStep,
 				Command::Noop,
 			),
-			("resize noop", Event::Resize(80, 24), Mode::Editing, Command::Noop),
+			("resize noop", InputEvent::Resize(80, 24), Mode::Editing, Command::Noop),
 		]);
 	}
 
-	fn mouse(kind: crossterm::event::MouseEventKind, col: u16, row: u16) -> Event {
-		use crossterm::event::MouseEvent;
-		Event::Mouse(MouseEvent {
+	fn mouse(kind: crate::frontend::MouseEventKind, col: u16, row: u16) -> InputEvent {
+		use crate::frontend::MouseEvent;
+		InputEvent::Mouse(MouseEvent {
 			kind,
 			column: col,
 			row,
@@ -719,13 +749,13 @@ mod tests {
 	}
 
 	fn mouse_mods(
-		kind: crossterm::event::MouseEventKind,
+		kind: crate::frontend::MouseEventKind,
 		col: u16,
 		row: u16,
 		mods: KeyModifiers,
-	) -> Event {
-		use crossterm::event::MouseEvent;
-		Event::Mouse(MouseEvent {
+	) -> InputEvent {
+		use crate::frontend::MouseEvent;
+		InputEvent::Mouse(MouseEvent {
 			kind,
 			column: col,
 			row,
@@ -735,7 +765,7 @@ mod tests {
 
 	#[test]
 	fn mouse_editing_maps_click_drag_wheel() {
-		use crossterm::event::{MouseButton, MouseEventKind as K};
+		use crate::frontend::{MouseButton, MouseEventKind as K};
 		assert_map(&[
 			(
 				"down",
@@ -798,7 +828,7 @@ mod tests {
 
 	#[test]
 	fn mouse_maps_in_palette_ignored_in_search() {
-		use crossterm::event::{MouseButton, MouseEventKind as K};
+		use crate::frontend::{MouseButton, MouseEventKind as K};
 		let ev = mouse(K::Down(MouseButton::Left), 2, 2);
 		assert_eq!(
 			map_event(&ev, Mode::Palette),

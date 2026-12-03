@@ -195,6 +195,20 @@ pub struct Highlighter {
 	pub theme: Theme,
 }
 
+fn theme_from(assets: &HighlightingAssets, theme_name: &str) -> Theme {
+	let active_theme_name = if let Some(matched) =
+		assets.themes().find(|name| name.eq_ignore_ascii_case(theme_name))
+	{
+		matched
+	} else {
+		if cfg!(debug_assertions) {
+			eprintln!("[DEBUG] Theme '{}' not found, falling back to OneHalfDark", theme_name);
+		}
+		"OneHalfDark"
+	};
+	assets.get_theme(active_theme_name).clone()
+}
+
 impl Highlighter {
 	/// Create a highlighter with bundled defaults.
 	pub fn new(theme_name: &str) -> Self {
@@ -204,21 +218,16 @@ impl Highlighter {
 			Ok(s) => s.clone(),
 			Err(_) => SyntaxSet::load_defaults_newlines(),
 		};
-
-		let active_theme_name = if let Some(matched) =
-			assets.themes().find(|name| name.eq_ignore_ascii_case(theme_name))
-		{
-			matched
-		} else {
-			if cfg!(debug_assertions) {
-				eprintln!("[DEBUG] Theme '{}' not found, falling back to OneHalfDark", theme_name);
-			}
-			"OneHalfDark"
-		};
-
-		let theme = assets.get_theme(active_theme_name).clone();
+		let theme = theme_from(&assets, theme_name);
 
 		Self { syntax_set, theme }
+	}
+
+	/// Load a bundled theme by name (case ignored), falling back to
+	/// OneHalfDark. Cheap next to `new`: no syntax set is loaded.
+	#[cfg(feature = "gui")]
+	pub fn load_theme(theme_name: &str) -> Theme {
+		theme_from(&HighlightingAssets::from_binary(), theme_name)
 	}
 
 	/// Detect the appropriate syntax for a file path (by filename or extension).

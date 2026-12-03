@@ -1,5 +1,5 @@
 use crate::ui::layout::{Gravity, Rect, UiFragment, Window};
-use crossterm::style::Color;
+use crate::frontend::Color;
 
 pub struct OverlayBlock {
     pub fragments: Vec<UiFragment>,

@@ -1,4 +1,4 @@
-use crossterm::style::Color;
+use crate::frontend::Color;
 use std::collections::HashSet;
 
 use super::Viewport;

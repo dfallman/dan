@@ -1,4 +1,4 @@
-use crossterm::style::Color;
+use crate::frontend::Color;
 
 /// Editor mode — editing is the default, no modal switching.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

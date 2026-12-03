@@ -427,6 +427,10 @@ mouse = true                # Click, drag-select, wheel scroll (default: true)
 # Theme
 theme = "default"           # "default" = COLORFGBG then OSC auto-detect; or a syntect theme name
 comments_are_italics = true # Render comments in italics (default: true)
+
+# Window mode (`dan --gui`; see "Window mode" below)
+gui_font_family = ""        # Font family; "" picks Menlo, Consolas, or DejaVu Sans Mono (default: "")
+gui_font_size = 14.0        # Font size in points (default: 14.0)
 ```
 
 ### Project-aware settings
@@ -564,6 +568,17 @@ theme = "DarkNeon"
 - **JS / TS / JSON / CSS / HTML**: [prettier](https://prettier.io/): `npm i -g prettier`
 
 Formatter output and errors are shown in the status bar.
+
+## Window mode (experimental)
+
+Dan can also run in its own window instead of a terminal. It's the same editor, drawn into a window as a grid of monospace cells, so everything above works the same. On macOS, `⌘` works wherever the shortcuts say `Ctrl` (`⌘S` saves, `⌘Q` quits), and `Option` types the character it composes. Input methods work too, so you can type Chinese, Japanese, or Korean, and dead keys such as `´` then `e` give `é`. The window follows the system's light or dark appearance, and switches when the system does. Window mode isn't in the prebuilt binaries yet; build it from source with the `gui` feature:
+
+```
+cargo build --release --features gui
+target/release/dan --gui ~/my-file.txt
+```
+
+The window font is set with `gui_font_family` and `gui_font_size`; see [Configuration](#configuration).
 
 ## How it's made
 Dan is written in Rust, with help from tools like Anthropic's Claude Code. I've been writing code for over 30 years, and working with coding agents has rekindled my sense of awe at what code can do. They let me move faster, try more ideas, and test them more thoroughly than I would on my own.

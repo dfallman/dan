@@ -1,4 +1,4 @@
-use crossterm::style::Color;
+use crate::frontend::Color;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rect {

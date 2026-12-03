@@ -331,8 +331,7 @@ mod tests {
 		assert_eq!(check(&mut e), DiskCheck::Merged);
 		let c = e.buffer().cursors.cursor();
 		assert!(c.line < e.buffer().text.len_lines());
-		let mut out: Vec<u8> = Vec::new();
-		crate::render::render(&mut e, &mut out).unwrap();
+		crate::render::compose_frame(&mut e);
 		std::fs::remove_file(&p).ok();
 	}
 

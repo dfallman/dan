@@ -38,7 +38,7 @@ pub(crate) fn paint(editor: &mut Editor, screen: &mut ScreenBuffer, vp: &Viewpor
 	for row in 0..track {
 		screen.mov_to(x, row as u16);
 		screen.clear_attrs();
-		screen.set_bg(crossterm::style::Color::Reset);
+		screen.set_bg(crate::frontend::Color::Reset);
 		if row >= top && row < top + len {
 			screen.set_fg(thumb_fg);
 			screen.put_char(THUMB);
@@ -47,7 +47,7 @@ pub(crate) fn paint(editor: &mut Editor, screen: &mut ScreenBuffer, vp: &Viewpor
 			screen.put_char(TRACK);
 		}
 	}
-	screen.set_fg(crossterm::style::Color::Reset);
+	screen.set_fg(crate::frontend::Color::Reset);
 }
 
 /// Integer `a * b / c` rounded to nearest (ties up). `c == 0` yields 0.
@@ -117,8 +117,7 @@ mod tests {
 
 	/// Characters in the rightmost column of every text row after one frame.
 	fn last_column(e: &mut Editor) -> Vec<char> {
-		let mut out: Vec<u8> = Vec::new();
-		crate::render::render(e, &mut out).unwrap();
+		crate::render::compose_frame(e);
 		let screen = e.last_screen.as_ref().unwrap();
 		let w = screen.width as usize;
 		let text_rows = screen.height.saturating_sub(1) as usize;

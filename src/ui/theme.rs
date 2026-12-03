@@ -1,32 +1,7 @@
-use crossterm::style::Color;
+use crate::frontend::Color;
 
-// Note: these are crossterm's colors
-// pub enum Color {
-// Show 19 variants    
-//     Reset,
-//     Black,
-//     DarkGrey,
-//     Red,
-//     DarkRed,
-//     Green,
-//     DarkGreen,
-//     Yellow,
-//     DarkYellow,
-//     Blue,
-//     DarkBlue,
-//     Magenta,
-//     DarkMagenta,
-//     Cyan,
-//     DarkCyan,
-//     White,
-//     Grey,
-//     Rgb {
-//         r: u8,
-//         g: u8,
-//         b: u8,
-//     },
-//     AnsiValue(u8),
-// }
+// Colours are `crate::frontend::Color`: the 16 named ANSI colours, `Rgb`, or
+// `AnsiValue` (an index into the 256-colour palette).
 // Ansi values: https://www.ditig.com/256-colors-cheat-sheet
 
 #[derive(Debug, Clone)]
