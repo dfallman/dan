@@ -228,6 +228,12 @@ fn main() -> io::Result<()> {
 		let shutdown_signal = install_signal_shutdown_flag()?;
 		return frontend::gui::run(file_args, shutdown_signal);
 	}
+	// Without the feature, say so rather than open a file named "--gui".
+	#[cfg(not(feature = "gui"))]
+	if args.get(1).map(String::as_str) == Some("--gui") {
+		eprintln!("dan: this build has no window mode. Build it with: cargo build --release --features gui");
+		std::process::exit(2);
+	}
 
 	let mut editor = Editor::new();
 	// Size the editor before opening files: anything that lays out text

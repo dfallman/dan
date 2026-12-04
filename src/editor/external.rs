@@ -535,6 +535,8 @@ mod tests {
 	fn autosave_waits_for_interval_and_is_off_by_default() {
 		let p = temp_file("autosave_wait.txt", "a\n");
 		let mut e = open(&p);
+		// The built-in default, not whatever the developer's own config says.
+		e.config.autosave = crate::config::Config::default().autosave;
 		e.buffer_mut().insert_str(0, "X");
 		e.last_file_autosave = std::time::Instant::now() - std::time::Duration::from_secs(3600);
 		e.poll_async_tasks();

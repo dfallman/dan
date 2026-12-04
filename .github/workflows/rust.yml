@@ -49,3 +49,22 @@ jobs:
       run: rustup toolchain install ${{ steps.msrv.outputs.version }} --profile minimal --no-self-update
     - name: Check against declared MSRV
       run: cargo +${{ steps.msrv.outputs.version }} check --locked --all-targets
+    - name: Check against declared MSRV (window mode)
+      run: cargo +${{ steps.msrv.outputs.version }} check --locked --all-targets --features gui
+
+  gui:
+    # Window mode (`--features gui`) isn't in the release binaries yet; this
+    # makes sure it keeps building on every platform it is meant to reach.
+    name: Window mode (${{ matrix.os }})
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Build with --features gui
+      run: cargo build --locked --features gui

@@ -356,7 +356,7 @@ SmartScreen may warn the first time you run a downloaded, unsigned executable. I
 
 ## Option 3: Build from source
 
-Dan requires Rust 1.88 or later. We recommend installing via [rustup](https://rustup.rs/) rather than your system package manager, which often provides an older version:
+Dan requires Rust 1.90 or later. We recommend installing via [rustup](https://rustup.rs/) rather than your system package manager, which often provides an older version:
 
 ```
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
