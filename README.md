@@ -571,7 +571,7 @@ Formatter output and errors are shown in the status bar.
 
 ## Window mode (experimental)
 
-Dan can also run in its own window instead of a terminal. It's the same editor, drawn into a window as a grid of monospace cells, so everything above works the same. On macOS, `⌘` works wherever the shortcuts say `Ctrl` (`⌘S` saves, `⌘Q` quits), and `Option` types the character it composes. Input methods work too, so you can type Chinese, Japanese, or Korean, and dead keys such as `´` then `e` give `é`. The window follows the system's light or dark appearance, and switches when the system does. Window mode isn't in the prebuilt binaries yet; build it from source with the `gui` feature:
+Dan can also run in its own window instead of a terminal. It's the same editor, drawn into a window as a grid of monospace cells, so everything above works the same. On macOS, `⌘` works wherever the shortcuts say `Ctrl` (`⌘S` saves, `⌘Q` quits), and `Option` types the character it composes. Input methods work too, so you can type Chinese, Japanese, or Korean, and dead keys such as `´` then `e` give `é`. The window follows the system's light or dark appearance, and switches when the system does. On macOS, window mode is included in the Homebrew formula and the prebuilt downloads: run `dan --gui ~/my-file.txt`. On Linux and Windows it isn't in the downloads yet; build it from source with the `gui` feature:
 
 ```
 cargo build --release --features gui

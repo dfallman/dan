@@ -161,7 +161,9 @@ impl Fonts {
 				SwashContent::SubpixelMask => (
 					false,
 					img.data
-						.chunks_exact(4)
+						.as_chunks::<4>()
+						.0
+						.iter()
 						.map(|p| ((p[0] as u16 + p[1] as u16 + p[2] as u16) / 3) as u8)
 						.collect(),
 				),

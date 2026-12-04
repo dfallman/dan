@@ -31,10 +31,14 @@ jobs:
             target: aarch64-unknown-linux-gnu
           # macos-13 was retired in Dec 2025; macos-15-intel is the last
           # Intel image (supported until Fall 2027).
+          # The macOS builds include window mode (`dan --gui`); Linux and
+          # Windows get it once it has been tried there.
           - os: macos-15-intel
             target: x86_64-apple-darwin
+            cargo_flags: --features gui
           - os: macos-latest
             target: aarch64-apple-darwin
+            cargo_flags: --features gui
           - os: windows-latest
             target: x86_64-pc-windows-msvc
 
@@ -47,7 +51,7 @@ jobs:
       - name: Build (release)
         # --locked works because scripts/release.sh bumps Cargo.toml and
         # Cargo.lock together.
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        run: cargo build --release --locked --target ${{ matrix.target }} ${{ matrix.cargo_flags }}
 
       - name: Package
         shell: bash

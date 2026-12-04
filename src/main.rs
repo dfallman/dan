@@ -231,7 +231,10 @@ fn main() -> io::Result<()> {
 	// Without the feature, say so rather than open a file named "--gui".
 	#[cfg(not(feature = "gui"))]
 	if args.get(1).map(String::as_str) == Some("--gui") {
-		eprintln!("dan: this build has no window mode. Build it with: cargo build --release --features gui");
+		eprintln!(
+			"dan: this build doesn't include window mode. The macOS downloads and Homebrew have it; \
+			 elsewhere, build from source with: cargo build --release --features gui"
+		);
 		std::process::exit(2);
 	}
 
