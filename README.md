@@ -1,7 +1,7 @@
 # dan
 **Dan is a modern terminal text editor built for performance, safety, and security** 
 
-Dan is modeless and multi-platform: it works on macOS, Linux, and Windows. It's intuitive and easy to use, and, despite being [highly configurable](#configuration) and [advanced under the hood](#features), needs neither dotfile nor Ph.D. to get started. Just [Install Dan](#installation) and start editing: `dan ~/my-file.txt`. It uses [familiar keyboard shortcuts](#keyboard-shortcuts) and [sensible defaults](#configuration). Press `Ctrl-H` for help.
+Dan is modeless and multi-platform: it works on macOS, Linux, and Windows. It's intuitive and easy to use, and, despite being [highly configurable](#configuration) and [advanced under the hood](#features), needs neither dotfile nor Ph.D. to get started. Just [Install Dan](#installation) and start editing: `dan ~/my-file.txt`. It uses [familiar keyboard shortcuts](#keyboard-shortcuts) and [sensible defaults](#configuration). Press `Ctrl-H` for help. Rather have a window than a terminal? `dan --gui` opens Dan in [a window of its own](#window-mode-experimental).
 
 <p align="center">
     <img width="800" alt="Dan" src="https://github.com/user-attachments/assets/a872bf6d-98a2-46c6-b18d-837a5d355c8d" />
@@ -101,6 +101,14 @@ Zero config to start, `config.toml` when you want it, and `.editorconfig` respec
 
 </td>
 </tr>
+<tr>
+<td colspan="2" valign="top">
+
+**Or its own window**<br>
+`dan --gui` runs the same editor in a window instead of a terminal, with `⌘` for `Ctrl` on macOS, input methods for Chinese, Japanese, and Korean, and light or dark following the system. Included on macOS; experimental. [More →](#window-mode-experimental)
+
+</td>
+</tr>
 </table>
 
 <details>
@@ -112,7 +120,7 @@ Zero config to start, `config.toml` when you want it, and `.editorconfig` respec
 - **Three-way line merge** for on-disk changes: you're asked only when both sides touched the same lines, each update is one undo step, and saves re-check the disk first.
 - **Escape-sequence sanitization**: files containing raw ANSI codes can't alter the terminal or reach your clipboard.
 - **Encoding detection**: BOM sniffing for Shift-JIS, Windows-1252, and others; UTF-8 internally, written back in the original encoding.
-- **Clipboard**: native via `arboard`, falling back to an internal buffer on headless SSH sessions.
+- **Clipboard**: native via `arboard`; when that can't reach the clipboard (SSH, sandboxes), dan copies through the terminal with OSC 52, and keeps its own clipboard as the fallback for pasting.
 - **Background formatter**: output is applied only if the buffer didn't change while it ran.
 - **Layered config**: built-in defaults, then `~/.config/dan/config.toml`, then `.editorconfig`.
 
@@ -429,7 +437,7 @@ theme = "default"           # "default" = COLORFGBG then OSC auto-detect; or a s
 comments_are_italics = true # Render comments in italics (default: true)
 
 # Window mode (`dan --gui`; see "Window mode" below)
-gui_font_family = ""        # Font family; "" picks Menlo, Consolas, or DejaVu Sans Mono (default: "")
+gui_font_family = ""        # Font family; "" picks Menlo, Cascadia Mono, or DejaVu Sans Mono (default: "")
 gui_font_size = 14.0        # Font size in points (default: 14.0)
 ```
 
@@ -571,7 +579,14 @@ Formatter output and errors are shown in the status bar.
 
 ## Window mode (experimental)
 
-Dan can also run in its own window instead of a terminal. It's the same editor, drawn into a window as a grid of monospace cells, so everything above works the same. On macOS, `⌘` works wherever the shortcuts say `Ctrl` (`⌘S` saves, `⌘Q` quits), and `Option` types the character it composes. Input methods work too, so you can type Chinese, Japanese, or Korean, and dead keys such as `´` then `e` give `é`. The window follows the system's light or dark appearance, and switches when the system does. On macOS, window mode is included in the Homebrew formula and the prebuilt downloads: run `dan --gui ~/my-file.txt`. On Linux and Windows it isn't in the downloads yet; build it from source with the `gui` feature:
+Dan can also run in its own window instead of a terminal: `dan --gui`, optionally followed by a file. It's the same editor, drawn into a window as a grid of monospace cells, so everything above works the same.
+
+- On macOS, `⌘` works wherever the shortcuts say `Ctrl` (`⌘S` saves, `⌘Q` quits), and `Option` types the character it composes.
+- Input methods work, so you can type Chinese, Japanese, or Korean, and dead keys such as `´` then `e` give `é`.
+- The window follows the system's light or dark appearance, and switches when the system does.
+- The close button and `⌘Q` ask about unsaved changes, just like `Ctrl-Q`.
+
+On macOS, window mode is included in the Homebrew formula and the prebuilt downloads, so `dan --gui ~/my-file.txt` just works. On Linux and Windows it isn't in the downloads yet; build it from source with the `gui` feature:
 
 ```
 cargo build --release --features gui

@@ -67,6 +67,17 @@ pub struct Editor {
 	pub sys_clipboard: Option<arboard::Clipboard>,
 	/// Internal fallback clipboard content.
 	pub internal_clipboard: String,
+	/// Copy through the terminal (OSC 52) when the system clipboard doesn't
+	/// take the text, as over SSH or in a sandbox. Only the terminal frontend
+	/// turns this on.
+	pub osc52_clipboard: bool,
+	/// OSC 52 sequences waiting to be written, oldest first. The terminal
+	/// frontend sends them with the next frame.
+	pub pending_osc52: Vec<String>,
+	/// Tests: count a system clipboard write as taken, since `sys_clipboard`
+	/// is always `None` under `cfg(test)`.
+	#[cfg(test)]
+	pub test_system_clipboard_ok: bool,
 	/// Current terminal width (updated on resize).
 	pub terminal_width: u16,
 	/// Current terminal height (updated on resize).
@@ -238,6 +249,10 @@ impl Editor {
 			scroll_x: 0,
 			sys_clipboard: system_clipboard(),
 			internal_clipboard: String::new(),
+			osc52_clipboard: false,
+			pending_osc52: Vec::new(),
+			#[cfg(test)]
+			test_system_clipboard_ok: false,
 			terminal_width: tw,
 			terminal_height: th,
 			suppress_next_paste: false,

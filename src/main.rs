@@ -239,6 +239,9 @@ fn main() -> io::Result<()> {
 	}
 
 	let mut editor = Editor::new();
+	// In a terminal, a copy the system clipboard can't take (SSH, sandboxes)
+	// goes through the terminal as OSC 52. Window mode leaves this off.
+	editor.osc52_clipboard = true;
 	// Size the editor before opening files: anything that lays out text
 	// before the first frame (wrapping, jump-to-line) needs the real size.
 	if let Ok((cols, rows)) = crossterm::terminal::size() {

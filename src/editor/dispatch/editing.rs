@@ -285,6 +285,14 @@ impl Editor {
 	}
 
 	pub(crate) fn cmd_delete_line(&mut self) {
+		if let Some(res) = self.delete_line_to_clipboard() {
+			self.set_status(res.status("Line deleted"));
+		}
+	}
+
+	/// Delete the cursor's line into the clipboard. `None` when there was
+	/// nothing to delete.
+	pub(crate) fn delete_line_to_clipboard(&mut self) -> Option<super::clipboard::ClipboardWrite> {
 		self.clear_selection();
 		let c = self.buffer().cursors.cursor();
 		let line_start = self.buffer().text.line_to_char(c.line);
@@ -293,18 +301,16 @@ impl Editor {
 		} else {
 			self.buffer().text.len_chars()
 		};
-		if line_start < line_end {
-			let deleted = self.buffer().text.slice_to_string(line_start..line_end);
-			if let Some(clip) = &mut self.sys_clipboard {
-				let _ = clip.set_text(deleted.clone());
-			}
-			self.internal_clipboard = deleted;
-			self.buffer_mut().delete_range(line_start, line_end);
-			let max_line = self.buffer().line_count().saturating_sub(1);
-			let new_line = c.line.min(max_line);
-			self.buffer_mut().cursors.set_cursor(new_line, 0);
-			self.set_status("Line deleted");
+		if line_start >= line_end {
+			return None;
 		}
+		let deleted = self.buffer().text.slice_to_string(line_start..line_end);
+		let res = self.set_clipboard(deleted);
+		self.buffer_mut().delete_range(line_start, line_end);
+		let max_line = self.buffer().line_count().saturating_sub(1);
+		let new_line = c.line.min(max_line);
+		self.buffer_mut().cursors.set_cursor(new_line, 0);
+		Some(res)
 	}
 
 	pub(crate) fn cmd_duplicate_line_or_selection(&mut self) {

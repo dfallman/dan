@@ -162,12 +162,8 @@ impl Editor {
 		match self.buffer().file_path.clone() {
 			Some(p) => {
 				let s = std::fs::canonicalize(&p).unwrap_or(p).display().to_string();
-				if let Ok(mut cb) = arboard::Clipboard::new() {
-					let _ = cb.set_text(s.clone());
-					self.set_status(format!("Copied: {}", s));
-				} else {
-					self.set_status("Clipboard unavailable");
-				}
+				let res = self.set_clipboard(s.clone());
+				self.set_status(res.status(&format!("Copied: {}", s)));
 			}
 			None => self.set_status("No file path to copy"),
 		}
@@ -177,12 +173,8 @@ impl Editor {
 		match self.buffer().file_path.clone() {
 			Some(p) => {
 				let s = p.strip_prefix(&self.project_root).unwrap_or(&p).display().to_string();
-				if let Ok(mut cb) = arboard::Clipboard::new() {
-					let _ = cb.set_text(s.clone());
-					self.set_status(format!("Copied: {}", s));
-				} else {
-					self.set_status("Clipboard unavailable");
-				}
+				let res = self.set_clipboard(s.clone());
+				self.set_status(res.status(&format!("Copied: {}", s)));
 			}
 			None => self.set_status("No file path to copy"),
 		}

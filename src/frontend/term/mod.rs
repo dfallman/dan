@@ -49,6 +49,11 @@ pub fn render<W: Write>(editor: &mut Editor, w: &mut W) -> io::Result<()> {
 		.last_screen
 		.as_ref()
 		.expect("compose_frame stores the new frame");
+	// Copies the system clipboard didn't take go out through the terminal,
+	// with the frame that says "Copied".
+	for seq in editor.pending_osc52.drain(..) {
+		w.write_all(seq.as_bytes())?;
+	}
 	write_diff(current, old, w)
 }
 
@@ -176,6 +181,20 @@ pub(crate) fn to_crossterm_cursor(style: CursorStyle) -> SetCursorStyle {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn render_sends_and_drains_osc52() {
+		let mut e = Editor::new();
+		e.pending_osc52 = vec!["\x1b]52;c;aGk=\x07".into()];
+		let mut out: Vec<u8> = Vec::new();
+		render(&mut e, &mut out).unwrap();
+		let text = String::from_utf8_lossy(&out);
+		assert!(text.contains("\x1b]52;c;aGk=\x07"));
+		assert!(e.pending_osc52.is_empty());
+		let mut again: Vec<u8> = Vec::new();
+		render(&mut e, &mut again).unwrap();
+		assert!(!String::from_utf8_lossy(&again).contains("\x1b]52"));
+	}
 
 	#[test]
 	fn key_event_converts_code_mods_and_kind() {
