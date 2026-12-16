@@ -188,6 +188,61 @@ pub enum Command {
 	Noop,
 }
 
+impl Command {
+	/// Changes a buffer's text or writes to disk; refused in read-only mode.
+	/// Every variant is listed, with no `_` arm, so a new command has to be
+	/// classified before it compiles.
+	pub fn is_edit(&self) -> bool {
+		use Command::*;
+		match self {
+			SwapLineUp | SwapLineDown
+			| InsertChar(_) | InsertString(_) | InsertNewline | InsertTab | Dedent
+			| DeleteBackward | DeleteForward | DeleteLine | DuplicateLineOrSelection
+			| FormatDocument | Undo | Redo | Cut | Paste
+			| SearchConvertToReplace | ReplaceWithConfirm | ReplaceActionYes | ReplaceActionAll
+			| SaveAsOpen | SaveAsConfirm | ConfirmOverwrite
+			| Save | SaveAndQuit | SaveAll | NewBuffer | PaletteClosePromptSave
+			| RecoverSwapAccept
+			| LineEndingsLF | LineEndingsCRLF | TrimTrailingWhitespaceNow
+			| ConvertTabsToSpaces | ConvertSpacesToTabs
+			| SortLinesAsc | SortLinesDesc | DedupAdjacent
+			| ConvertUpper | ConvertLower | ConvertTitle | ReverseSelection
+			| ToggleComment => true,
+
+			MoveLeft | MoveRight | MoveUp | MoveDown | MoveLineStart | MoveLineEnd
+			| MoveLogicalLineStart | MoveLogicalLineEnd | MoveWordForward | MoveWordBackward
+			| MoveBufferTop | MoveBufferBottom | PageUp | PageDown
+			| ScrollViewportUp | ScrollViewportDown | MoveFastUp | MoveFastDown
+			| SelectLeft | SelectRight | SelectUp | SelectDown
+			| SelectWordForward | SelectWordBackward | SelectLineStart | SelectLineEnd
+			| SelectLogicalLineStart | SelectLogicalLineEnd | SelectAll
+			| MouseDown { .. } | MouseDrag { .. } | MouseUp { .. } | MouseMove { .. }
+			| Copy
+			| SearchForward | SearchNext | SearchPrev | SearchInsertChar(_) | SearchDeleteChar
+			| SearchConfirm | SearchCancel
+			| ReplaceInsertChar(_) | ReplaceDeleteChar | ReplaceActionNo | ReplaceCancel
+			| GoToLineOpen | GoToLineInsertChar(_) | GoToLineDeleteChar | GoToLineConfirm
+			| GoToLineCancel
+			| SaveAsInsertChar(_) | SaveAsDeleteChar | PromptCursorLeft | PromptCursorRight
+			| SaveAsCancel | CancelOverwrite
+			| Quit | ForceQuit | ForceQuitAll | CancelQuit
+			| OpenFilePicker | ReloadBuffer | CloseBuffer | CloseOthers | CloseAll
+			| RecoverSwapDecline | RecoverSwapLater
+			| ExternalKeepMine | ExternalTakeTheirs | ExternalDecideLater
+			| PaletteOpen | PaletteInsertChar(_) | PaletteDeleteChar | PaletteUp | PaletteDown
+			| PalettePageUp | PalettePageDown | PaletteConfirm | PaletteCancel
+			| PaletteClick { .. } | PaletteCloseBuffer
+			| PaletteClosePromptDiscard | PaletteClosePromptCancel
+			| CopyPathAbs | CopyPathRel | RevealInFinder | OpenContainingFolder
+			| ShowBufferInfo | ClearChangeMarks
+			| IndentSpaces | IndentTabs | TabWidth(_)
+			| ToggleWrap | ToggleWhitespace | ToggleHelp | ToggleSyntax | ToggleLineNumbers
+			| ReloadConfiguration | ShowRecentFiles | ShowVersion
+			| Noop => false,
+		}
+	}
+}
+
 /// Categorises edits for undo grouping: consecutive same-kind edits collapse
 /// into one undo step, kind-changes commit a snapshot.
 #[derive(PartialEq, Clone, Copy, Debug)]

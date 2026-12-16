@@ -221,16 +221,17 @@ fn main() -> io::Result<()> {
 		}
 	}
 
+	let cli = parse_args(&args[1..]);
+
 	// `dan --gui [file]` opens a window instead of using the terminal.
 	#[cfg(feature = "gui")]
-	if args.get(1).map(String::as_str) == Some("--gui") {
-		let file_args: Vec<String> = args[2..].to_vec();
+	if cli.gui {
 		let shutdown_signal = install_signal_shutdown_flag()?;
-		return frontend::gui::run(file_args, shutdown_signal);
+		return frontend::gui::run(cli, shutdown_signal);
 	}
 	// Without the feature, say so rather than open a file named "--gui".
 	#[cfg(not(feature = "gui"))]
-	if args.get(1).map(String::as_str) == Some("--gui") {
+	if cli.gui {
 		eprintln!(
 			"dan: this build doesn't include window mode. The macOS downloads and Homebrew have it; \
 			 elsewhere, build from source with: cargo build --release --features gui"
@@ -249,7 +250,7 @@ fn main() -> io::Result<()> {
 		editor.terminal_height = rows;
 	}
 
-	if let Err(msg) = open_from_args(&mut editor, &args[1..]) {
+	if let Err(msg) = open_from_args(&mut editor, &cli) {
 		eprintln!("{msg}");
 		std::process::exit(1);
 	}
@@ -341,16 +342,61 @@ fn main() -> io::Result<()> {
 	result
 }
 
-/// Open the file named on the command line (`args` excludes the program
-/// name), or greet the user with the palette when there is none. Shared by
-/// every frontend. `Err` carries the message to show before exiting.
-fn open_from_args(editor: &mut Editor, args: &[String]) -> Result<(), String> {
-	if let Some(arg) = args.first() {
+/// What the command line asked for. The version flags are handled before
+/// this, in `main`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CliArgs {
+	/// `--gui`: open a window instead of using the terminal.
+	pub gui: bool,
+	/// `--read-only`: nothing can be edited or saved this session.
+	pub read_only: bool,
+	/// The file to open, if any.
+	pub file: Option<String>,
+}
+
+/// Parse the arguments after the program name. `--gui` and `--read-only`
+/// count wherever they appear, before or after the file, so a misplaced
+/// `--read-only` can't silently open the file editable. The first other
+/// argument is the file, and later ones are ignored. `--` ends the flags:
+/// the argument after it is the file, whatever it looks like. An unknown
+/// `--flag` is taken as a file name, as it always was.
+pub(crate) fn parse_args(args: &[String]) -> CliArgs {
+	let mut cli = CliArgs::default();
+	let mut it = args.iter();
+	while let Some(arg) = it.next() {
+		match arg.as_str() {
+			"--gui" => cli.gui = true,
+			"--read-only" => cli.read_only = true,
+			"--" => {
+				if cli.file.is_none() {
+					cli.file = it.next().cloned();
+				}
+				break;
+			}
+			_ => {
+				if cli.file.is_none() {
+					cli.file = Some(arg.clone());
+				}
+			}
+		}
+	}
+	cli
+}
+
+/// Open the file the command line names, or greet the user with the palette
+/// when there is none. Shared by every frontend. `Err` carries the message
+/// to show before exiting.
+pub(crate) fn open_from_args(editor: &mut Editor, cli: &CliArgs) -> Result<(), String> {
+	editor.read_only = cli.read_only;
+	if let Some(arg) = cli.file.as_deref() {
 		let path = Path::new(arg);
 		if path.exists() {
 			if let Err(e) = editor.open_file(path) {
 				return Err(format!("dan: Could not open '{}': {}", path.display(), e));
 			}
+		} else if cli.read_only {
+			// Nothing to view, and a read-only session can't create it.
+			return Err(format!("dan: Could not open '{}': no such file", path.display()));
 		} else {
 			// Create a new buffer with the target path for saving. Stored
 			// absolute so identity checks and the recent list don't depend
@@ -479,4 +525,57 @@ fn run_loop(
 	}
 
 	Ok(())
+}
+
+#[cfg(test)]
+mod cli_tests {
+	use super::*;
+	fn p(a: &[&str]) -> CliArgs {
+		parse_args(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+	}
+
+	#[test]
+	fn flags_in_either_order() {
+		let want = CliArgs { gui: true, read_only: true, file: Some("f.md".into()) };
+		assert_eq!(p(&["--gui", "--read-only", "f.md"]), want);
+		assert_eq!(p(&["--read-only", "--gui", "f.md"]), want);
+	}
+
+	#[test]
+	fn plain_file_and_no_args() {
+		assert_eq!(p(&["f.md"]), CliArgs { file: Some("f.md".into()), ..Default::default() });
+		assert_eq!(p(&[]), CliArgs::default());
+		assert_eq!(p(&["--read-only"]), CliArgs { read_only: true, ..Default::default() });
+	}
+
+	#[test]
+	fn flags_after_the_file_still_count() {
+		let want = CliArgs { gui: true, read_only: true, file: Some("f.md".into()) };
+		assert_eq!(p(&["f.md", "--read-only", "--gui"]), want);
+		assert_eq!(p(&["--gui", "f.md", "--read-only"]), want);
+		// After `--` everything is a name, and only the first one is the file.
+		assert_eq!(p(&["--", "f.md", "--read-only"]),
+			CliArgs { file: Some("f.md".into()), ..Default::default() });
+	}
+
+	#[test]
+	fn double_dash_ends_flags() {
+		assert_eq!(p(&["--read-only", "--", "--notes"]),
+			CliArgs { read_only: true, file: Some("--notes".into()), ..Default::default() });
+	}
+
+	#[test]
+	fn read_only_missing_file_is_an_error() {
+		let mut e = Editor::new();
+		let cli = CliArgs { read_only: true, file: Some("/nonexistent/dan-ro-test.md".into()), ..Default::default() };
+		let err = open_from_args(&mut e, &cli).unwrap_err();
+		assert_eq!(err, "dan: Could not open '/nonexistent/dan-ro-test.md': no such file");
+	}
+
+	#[test]
+	fn read_only_flag_reaches_the_editor() {
+		let mut e = Editor::new();
+		open_from_args(&mut e, &CliArgs { read_only: true, ..Default::default() }).unwrap();
+		assert!(e.read_only);
+	}
 }

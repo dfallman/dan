@@ -22,6 +22,15 @@ use super::Editor;
 impl Editor {
 	/// Execute a command.
 	pub fn execute(&mut self, cmd: Command) {
+		// Paste into a prompt (search, palette, go-to-line) fills the prompt,
+		// not the document, so a read-only view still allows it.
+		let prompt_paste = matches!(cmd, Command::Paste | Command::InsertString(_))
+			&& self.mode != super::mode::Mode::Editing;
+		if self.read_only && cmd.is_edit() && !prompt_paste {
+			self.set_status("Read-only");
+			return;
+		}
+
 		let action = match &cmd {
 			Command::InsertChar(ch) if ch.is_whitespace() || ch.is_ascii_punctuation() => EditAction::Whitespace,
 			Command::InsertChar(_) | Command::InsertTab | Command::Paste | Command::Dedent | Command::InsertString(_) => EditAction::Insert,
@@ -195,5 +204,112 @@ impl Editor {
 			Command::ReverseSelection => self.cmd_reverse_selection(),
 			Command::Noop => {}
 		}
+	}
+}
+
+#[cfg(test)]
+mod read_only_tests {
+	use super::super::Editor;
+	use crate::editor::commands::Command;
+
+	fn read_only_editor(text: &str) -> Editor {
+		let mut e = Editor::new();
+		e.terminal_width = 80;
+		e.terminal_height = 24;
+		e.execute(Command::InsertString(text.into()));
+		e.buffer_mut().dirty = false;
+		e.execute(Command::MoveBufferTop);
+		e.read_only = true;
+		e
+	}
+
+	#[test]
+	fn edit_commands_leave_buffer_unchanged() {
+		let refused = [
+			Command::InsertChar('x'), Command::InsertString("yy".into()),
+			Command::InsertNewline, Command::InsertTab, Command::Dedent,
+			Command::DeleteBackward, Command::DeleteForward, Command::DeleteLine,
+			Command::DuplicateLineOrSelection, Command::SwapLineUp, Command::SwapLineDown,
+			Command::Cut, Command::Paste, Command::Undo, Command::Redo,
+			Command::ToggleComment, Command::FormatDocument,
+			Command::LineEndingsLF, Command::LineEndingsCRLF,
+			Command::TrimTrailingWhitespaceNow, Command::ConvertTabsToSpaces,
+			Command::ConvertSpacesToTabs, Command::SortLinesAsc, Command::SortLinesDesc,
+			Command::DedupAdjacent, Command::ConvertUpper, Command::ConvertLower,
+			Command::ConvertTitle, Command::ReverseSelection,
+		];
+		for cmd in refused {
+			let mut e = read_only_editor("b \na\na\n\tc\n");
+			let before = e.buffer().text.to_string_full();
+			e.execute(Command::SelectAll);
+			e.execute(cmd.clone());
+			assert_eq!(e.buffer().text.to_string_full(), before, "{cmd:?} changed the text");
+			assert!(!e.buffer().dirty, "{cmd:?} dirtied the buffer");
+			assert_eq!(e.status_msg.as_deref(), Some("Read-only"), "{cmd:?}");
+		}
+	}
+
+	#[test]
+	fn save_new_buffer_and_replace_are_refused() {
+		for cmd in [Command::Save, Command::SaveAsOpen, Command::SaveAll,
+			Command::SaveAndQuit, Command::NewBuffer] {
+			let mut e = read_only_editor("a\n");
+			let (mode, buffers) = (e.mode, e.buffers.len());
+			e.execute(cmd.clone());
+			assert_eq!(e.mode, mode, "{cmd:?} changed mode");
+			assert_eq!(e.buffers.len(), buffers, "{cmd:?}");
+			assert!(!e.should_quit, "{cmd:?}");
+		}
+		let mut e = read_only_editor("a\n");
+		e.execute(Command::SearchForward);
+		e.execute(Command::SearchInsertChar('a'));
+		e.execute(Command::SearchConvertToReplace);
+		assert_eq!(e.status_msg.as_deref(), Some("Read-only"));
+		assert_ne!(e.mode, crate::editor::mode::Mode::ReplacingWith);
+	}
+
+	#[test]
+	fn viewing_commands_still_work() {
+		let mut e = read_only_editor("one\ntwo\n");
+		e.execute(Command::MoveDown);
+		assert_eq!(e.buffer().cursors.cursor().line, 1);
+		e.execute(Command::SelectAll);
+		assert!(e.has_selection());
+		let wrap = e.config.wrap_lines;
+		e.execute(Command::ToggleWrap);
+		assert_ne!(e.config.wrap_lines, wrap);
+		e.execute(Command::TabWidth(8));
+		assert_eq!(e.config.tab_width, 8);
+	}
+
+	#[test]
+	fn paste_into_prompts_still_works() {
+		let mut e = read_only_editor("abc\n");
+		e.execute(Command::SearchForward);
+		e.execute(Command::InsertString("ab".into()));
+		assert_eq!(e.search_query, "ab");
+		e.execute(Command::SearchCancel);
+
+		e.execute(Command::PaletteOpen);
+		e.execute(Command::InsertString("rel".into()));
+		assert_eq!(e.palette.query, "rel");
+		e.execute(Command::PaletteCancel);
+
+		assert_eq!(e.buffer().text.to_string_full(), "abc\n");
+	}
+
+	#[test]
+	fn bracketed_paste_into_document_is_refused() {
+		let mut e = read_only_editor("abc\n");
+		crate::input::handle_event(&mut e, &crate::frontend::InputEvent::Paste("zz".into()));
+		assert_eq!(e.buffer().text.to_string_full(), "abc\n");
+		assert_eq!(e.status_msg.as_deref(), Some("Read-only"));
+	}
+
+	#[test]
+	fn quit_exits_without_prompt() {
+		let mut e = read_only_editor("a\n");
+		e.execute(Command::Quit);
+		assert!(e.should_quit);
 	}
 }

@@ -26,6 +26,9 @@ impl Editor {
 	/// re-raising the prompt on every tick. Success is quiet: the dirty
 	/// marker clearing is the feedback. Returns true if anything changed.
 	pub(crate) fn autosave_files(&mut self) -> bool {
+		if self.read_only {
+			return false;
+		}
 		let cfg = self.config.clone();
 		let mut changed = false;
 		for i in 0..self.buffers.len() {

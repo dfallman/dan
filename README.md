@@ -1,7 +1,7 @@
 # dan
 **Dan is a modern terminal text editor built for performance, safety, and security** 
 
-Dan is modeless and multi-platform: it works on macOS, Linux, and Windows. It's intuitive and easy to use, and, despite being [highly configurable](#configuration) and [advanced under the hood](#features), needs neither dotfile nor Ph.D. to get started. Just [Install Dan](#installation) and start editing: `dan ~/my-file.txt`. It uses [familiar keyboard shortcuts](#keyboard-shortcuts) and [sensible defaults](#configuration). Press `Ctrl-H` for help. Rather have a window than a terminal? `dan --gui` opens Dan in [a window of its own](#window-mode-experimental).
+Dan is modeless and multi-platform: it works on macOS, Linux, and Windows. It's intuitive and easy to use, and, despite being [highly configurable](#configuration) and [advanced under the hood](#features), needs neither dotfile nor Ph.D. to get started. Just [Install Dan](#installation) and start editing: `dan ~/my-file.txt`. It uses [familiar keyboard shortcuts](#keyboard-shortcuts) and [sensible defaults](#configuration). Press `Ctrl-H` for help. Rather have a window than a terminal? `dan --gui` opens Dan in [a window of its own](#window-mode-experimental). Only want to look? `dan --read-only <file>` opens it for [viewing only](#read-only-mode).
 
 <p align="center">
     <img width="800" alt="Dan" src="https://github.com/user-attachments/assets/a872bf6d-98a2-46c6-b18d-837a5d355c8d" />
@@ -576,6 +576,10 @@ theme = "DarkNeon"
 - **JS / TS / JSON / CSS / HTML**: [prettier](https://prettier.io/): `npm i -g prettier`
 
 Formatter output and errors are shown in the status bar.
+
+## Read-only mode
+
+`dan --read-only <file>` opens a file for viewing only. You can scroll, search, select, and copy as usual, but nothing in that session can be edited or saved: typing, paste, undo, Save, and Save As are refused with a "Read-only" message, and the status bar says `Read-only` where it normally says `Edit`. Every file you open from the palette in that session is read-only too, and there's no way to switch it off from inside Dan. A read-only session writes no swap file and still follows the file if it changes on disk. Combine it with `--gui` to view in a window: `dan --gui --read-only <file>`.
 
 ## Window mode (experimental)
 

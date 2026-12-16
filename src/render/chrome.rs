@@ -295,6 +295,19 @@ fn palette_section_label(editor: &Editor, group: u8) -> String {
 	}
 }
 
+/// The status bar's mode label: `Select` while there's a selection, else
+/// `Read-only` in a read-only session, else `Edit`.
+fn mode_label(editor: &Editor) -> String {
+	let msg = if editor.has_selection() {
+		Message::SelectionModeLabel
+	} else if editor.read_only {
+		Message::ModeLabelReadOnly
+	} else {
+		Message::ModeLabelEditing
+	};
+	editor.locale.translate(msg)
+}
+
 /// Render the status bar.
 pub fn build_status_bar(editor: &Editor, vp: &Viewport) -> Window {
 	let mut fragments = Vec::new();
@@ -328,11 +341,7 @@ pub fn build_status_bar(editor: &Editor, vp: &Viewport) -> Window {
 
 	fragments.push(UiFragment { text: " ".to_string(), fg: editor.theme.toolbar_bg, bg: editor.theme.toolbar_bg, is_flex: false, is_bold: false });
 
-	let mode_text = if editor.has_selection() {
-		editor.locale.translate(Message::SelectionModeLabel)
-	} else {
-		editor.locale.translate(Message::ModeLabelEditing)
-	};
+	let mode_text = mode_label(editor);
 	let mode_color = if editor.has_selection() {
 		editor.theme.mode_select
 	} else {
@@ -1306,5 +1315,25 @@ mod info_banner_tests {
 			})
 		});
 		assert!(has_bold_info);
+	}
+}
+
+#[cfg(test)]
+mod read_only_label_tests {
+	use super::*;
+	use crate::editor::commands::Command;
+	use crate::editor::Editor;
+
+	#[test]
+	fn mode_label_shows_read_only() {
+		let mut e = Editor::new();
+		assert_eq!(mode_label(&e), "Edit");
+		e.read_only = true;
+		assert_eq!(mode_label(&e), "Read-only");
+		e.read_only = false;
+		e.execute(Command::InsertString("ab".into()));
+		e.execute(Command::SelectAll);
+		e.read_only = true;
+		assert_eq!(mode_label(&e), "Select", "a selection still shows Select");
 	}
 }

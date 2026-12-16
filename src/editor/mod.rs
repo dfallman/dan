@@ -71,6 +71,8 @@ pub struct Editor {
 	/// take the text, as over SSH or in a sandbox. Only the terminal frontend
 	/// turns this on.
 	pub osc52_clipboard: bool,
+	/// Session opened with `--read-only`: editing and saving are refused.
+	pub read_only: bool,
 	/// OSC 52 sequences waiting to be written, oldest first. The terminal
 	/// frontend sends them with the next frame.
 	pub pending_osc52: Vec<String>,
@@ -250,6 +252,7 @@ impl Editor {
 			sys_clipboard: system_clipboard(),
 			internal_clipboard: String::new(),
 			osc52_clipboard: false,
+			read_only: false,
 			pending_osc52: Vec::new(),
 			#[cfg(test)]
 			test_system_clipboard_ok: false,
@@ -578,7 +581,9 @@ impl Editor {
 		self.maybe_dispose_startup_scratch();
 		self.buffers.push(buffer);
 		self.active_buffer = self.buffers.len() - 1;
-		let recovering = self.attach_swap(path);
+		// A read-only view never writes, so it claims no swap or lock and
+		// offers no recovery: it shows the file as it is on disk.
+		let recovering = !self.read_only && self.attach_swap(path);
 
 		if changed {
 			self.set_info_banner(
@@ -1917,6 +1922,25 @@ mod tests {
 		assert!(!e.recover_swap_older);
 		std::fs::remove_dir_all(&d).ok();
 		std::fs::remove_dir_all(&d2).ok();
+	}
+
+	#[test]
+	fn read_only_open_claims_no_swap_and_skips_recovery() {
+		let d = ident_dir("readonly");
+		let f = d.join("view.md");
+		std::fs::write(&f, "on disk\n").unwrap();
+		let swp = crate::recovery::get_swap_path(&f);
+		std::fs::write(&swp, "unsaved swap\n").unwrap();
+
+		let mut e = Editor::new();
+		e.read_only = true;
+		e.open_file(&f).unwrap();
+		assert_ne!(e.mode, Mode::RecoverSwap);
+		assert_eq!(e.buffer().swp_path, None);
+		assert_eq!(e.buffer().text.to_string_full(), "on disk\n");
+		assert_eq!(std::fs::read_to_string(&swp).unwrap(), "unsaved swap\n", "swap left untouched");
+		std::fs::remove_file(&swp).ok();
+		std::fs::remove_dir_all(&d).ok();
 	}
 
 	#[test]

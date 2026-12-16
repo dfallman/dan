@@ -52,9 +52,9 @@ fn blink_phase(elapsed: Duration) -> (bool, Duration) {
 	(on, next)
 }
 
-/// Open a window and run the editor in it until it quits. `file_args` are the
-/// command-line arguments after `--gui`.
-pub fn run(file_args: Vec<String>, shutdown: Arc<AtomicBool>) -> io::Result<()> {
+/// Open a window and run the editor in it until it quits, with what the
+/// command line asked for.
+pub fn run(cli: crate::CliArgs, shutdown: Arc<AtomicBool>) -> io::Result<()> {
 	install_panic_hook();
 	let mut builder = EventLoop::builder();
 	// No default macOS menu: its Quit (⌘Q) terminates the process outright,
@@ -67,7 +67,7 @@ pub fn run(file_args: Vec<String>, shutdown: Arc<AtomicBool>) -> io::Result<()> 
 	}
 	let event_loop = builder.build().map_err(io::Error::other)?;
 	let mut app = App {
-		file_args,
+		cli,
 		shutdown,
 		session: None,
 		startup_error: None,
@@ -102,7 +102,7 @@ fn install_panic_hook() {
 }
 
 struct App {
-	file_args: Vec<String>,
+	cli: crate::CliArgs,
 	shutdown: Arc<AtomicBool>,
 	/// Created once the platform lets us open a window.
 	session: Option<Session>,
@@ -142,7 +142,7 @@ impl ApplicationHandler for App {
 		if self.session.is_some() {
 			return;
 		}
-		match Session::open(event_loop, &self.file_args) {
+		match Session::open(event_loop, &self.cli) {
 			Ok(session) => self.session = Some(session),
 			Err(msg) => {
 				self.startup_error = Some(msg);
@@ -221,7 +221,7 @@ impl ApplicationHandler for App {
 }
 
 impl Session {
-	fn open(event_loop: &ActiveEventLoop, file_args: &[String]) -> Result<Session, String> {
+	fn open(event_loop: &ActiveEventLoop, cli: &crate::CliArgs) -> Result<Session, String> {
 		let attrs = Window::default_attributes()
 			.with_title("dan")
 			.with_inner_size(LogicalSize::new(960.0, 640.0))
@@ -270,7 +270,7 @@ impl Session {
 		session.window.set_ime_allowed(true);
 		// Size the grid before opening files, as the terminal does.
 		session.resize(session.window.inner_size());
-		crate::open_from_args(&mut session.editor, file_args)?;
+		crate::open_from_args(&mut session.editor, cli)?;
 		session.window.request_redraw();
 		Ok(session)
 	}

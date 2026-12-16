@@ -4,6 +4,7 @@ pub enum Message {
     HelpCommandKey,
     SelectionModeLabel,
     ModeLabelEditing,
+    ModeLabelReadOnly,
     FilenameLabel(String),
     LineCol(usize, usize),
     Version(String, String),
@@ -82,6 +83,7 @@ impl Locale for EnglishLocale {
             Message::HelpCommandKey => "^H Help".to_string(), // we might just keep HelpTitle spaces? "Help"
             Message::SelectionModeLabel => "Select".to_string(),
             Message::ModeLabelEditing => "Edit".to_string(),
+            Message::ModeLabelReadOnly => "Read-only".to_string(),
             Message::FilenameLabel(name) => name,
             Message::LineCol(ln, col) => format!("Ln {:3}, Col {:3}", ln, col),
             Message::Version(ver, hash) => format!("· Dan v{} ({})", ver, hash),
@@ -170,6 +172,7 @@ impl Locale for SwedishLocale {
             Message::HelpCommandKey => "^H Hjälp".to_string(),
             Message::SelectionModeLabel => "Markera".to_string(),
             Message::ModeLabelEditing => "Redigera".to_string(),
+            Message::ModeLabelReadOnly => "Skrivskyddad".to_string(),
             Message::FilenameLabel(name) => name,
             Message::LineCol(ln, col) => format!("Rad {:3}, Kol {:3}", ln, col),
             Message::Version(ver, hash) => format!("· Dan v{} ({})", ver, hash),
@@ -266,6 +269,7 @@ fn all_message_samples() -> Vec<Message> {
         Message::HelpCommandKey,
         Message::SelectionModeLabel,
         Message::ModeLabelEditing,
+        Message::ModeLabelReadOnly,
         Message::FilenameLabel("file.rs".into()),
         Message::LineCol(1, 1),
         Message::Version("0.1".into(), "abc".into()),
@@ -356,6 +360,10 @@ mod tests {
         assert_ne!(
             en.translate(Message::ModeLabelEditing),
             sv.translate(Message::ModeLabelEditing)
+        );
+        assert_ne!(
+            en.translate(Message::ModeLabelReadOnly),
+            sv.translate(Message::ModeLabelReadOnly)
         );
         assert_ne!(
             en.translate(Message::PaletteNoMatches),

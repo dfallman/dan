@@ -68,9 +68,15 @@ impl Editor {
 				}
 				buf.disk_missing = true;
 				buf.disk_stamp = None;
-				buf.dirty = true;
 				let name = buf.display_name();
-				self.set_status(format!("{name}: file deleted on disk — save to recreate it"));
+				if self.read_only {
+					// Can't be saved, so don't mark it modified: that would
+					// turn Ctrl+Q into a save prompt with no way to save.
+					self.set_status(format!("{name}: file deleted on disk"));
+				} else {
+					self.buffers[idx].dirty = true;
+					self.set_status(format!("{name}: file deleted on disk — save to recreate it"));
+				}
 				return DiskCheck::Deleted;
 			}
 			// Transient (permissions, network share): try again next poll.
@@ -223,6 +229,30 @@ mod tests {
 	}
 
 	#[test]
+	fn read_only_buffer_reloads_external_change() {
+		let p = temp_file("readonly_reload.txt", "a\nb\nc\n");
+		let mut e = open(&p);
+		e.read_only = true;
+		rewrite(&mut e, &p, "a\nB\nc\nd\n");
+		assert_eq!(check(&mut e), DiskCheck::Merged);
+		assert_eq!(text(&e), "a\nB\nc\nd\n");
+		assert!(!e.buffer().dirty);
+		std::fs::remove_file(&p).ok();
+	}
+
+	#[test]
+	fn autosave_never_writes_when_read_only() {
+		let p = temp_file("readonly_autosave.txt", "a\n");
+		let mut e = open(&p);
+		e.read_only = true;
+		e.config.autosave = "30s".to_string();
+		e.buffer_mut().insert_str(0, "X");
+		assert!(!e.autosave_files());
+		assert_eq!(std::fs::read_to_string(&p).unwrap(), "a\n");
+		std::fs::remove_file(&p).ok();
+	}
+
+	#[test]
 	fn dirty_non_overlapping_merge_keeps_user_edits() {
 		let p = temp_file("dirty.txt", "a\nb\nc\nd\n");
 		let mut e = open(&p);
@@ -281,6 +311,18 @@ mod tests {
 		assert_eq!(check(&mut e), DiskCheck::Merged);
 		assert_eq!(text(&e), "a\nb\n");
 		std::fs::remove_file(&p).ok();
+	}
+
+	#[test]
+	fn read_only_deleted_file_stays_clean_and_quits() {
+		let p = temp_file("readonly_deleted.txt", "a\n");
+		let mut e = open(&p);
+		e.read_only = true;
+		std::fs::remove_file(&p).unwrap();
+		assert_eq!(check(&mut e), DiskCheck::Deleted);
+		assert!(!e.buffer().dirty, "a read-only view can't save, so it must not turn dirty");
+		e.execute(Command::Quit);
+		assert!(e.should_quit, "Ctrl+Q must exit at once, with no save prompt");
 	}
 
 	#[test]
