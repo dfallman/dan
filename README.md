@@ -383,6 +383,16 @@ cp target/release/dan /usr/local/bin/
 cargo install --path .
 ```
 
+### Or in one line (any platform)
+
+Cargo can fetch, build, and install straight from GitHub, with no clone to keep around:
+
+```
+cargo install --git https://github.com/dfallman/dan
+```
+
+Run the same command again to update to the latest commit. If you first installed Dan another way (`cargo install --path .`, say), add `--force` the first time so Cargo replaces it.
+
 ### Windows
 
 > **Note**: If you're running Dan inside WSL, follow the Linux instructions above instead.
