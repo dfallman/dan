@@ -53,7 +53,8 @@ impl Editor {
 				self.pin_viewport = true;
 			}
 			// Hover is noise too: it must not unpin a wheel-panned viewport.
-			Command::Noop | Command::MouseMove { .. } => {}
+			// Nor does Esc, which sends ClearHighlight on every press.
+			Command::Noop | Command::MouseMove { .. } | Command::ClearHighlight => {}
 			_ => {
 				self.pin_viewport = false;
 			}
@@ -156,6 +157,7 @@ impl Editor {
 			Command::OpenContainingFolder => self.cmd_open_containing_folder(),
 			Command::ShowBufferInfo => self.cmd_show_buffer_info(),
 			Command::ClearChangeMarks => self.cmd_clear_change_marks(),
+			Command::ClearHighlight => self.cmd_clear_highlight(),
 			Command::PaletteOpen => self.cmd_palette_open(),
 			Command::PaletteCancel => self.cmd_palette_cancel(),
 			Command::PaletteInsertChar(ch) => self.cmd_palette_insert_char(ch),
@@ -311,5 +313,82 @@ mod read_only_tests {
 		let mut e = read_only_editor("a\n");
 		e.execute(Command::Quit);
 		assert!(e.should_quit);
+	}
+}
+
+#[cfg(test)]
+mod highlight_tests {
+	use super::super::Editor;
+	use crate::editor::commands::Command;
+	use crate::editor::mode::Mode;
+	use crate::frontend::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
+
+	fn marked() -> Editor {
+		let mut e = Editor::new();
+		e.terminal_width = 80;
+		e.terminal_height = 24;
+		e.execute(Command::InsertString("a\nb\nc\nd\n".into()));
+		e.execute(Command::MoveBufferTop);
+		e.buffer_mut().set_highlight(1, 2);
+		e.clear_status();
+		e
+	}
+	fn esc() -> InputEvent {
+		InputEvent::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+	}
+
+	#[test]
+	fn esc_clears_highlight() {
+		let mut e = marked();
+		crate::input::handle_event(&mut e, &esc());
+		assert_eq!(e.buffer().highlight, None);
+	}
+
+	#[test]
+	fn esc_in_search_keeps_highlight() {
+		let mut e = marked();
+		e.execute(Command::SearchForward);
+		assert_eq!(e.mode, Mode::Searching);
+		crate::input::handle_event(&mut e, &esc());
+		assert_eq!(e.mode, Mode::Editing);
+		assert_eq!(e.buffer().highlight, Some((1, 2)));
+	}
+
+	#[test]
+	fn esc_keeps_a_scrolled_view_pinned() {
+		let mut e = marked();
+		e.buffer_mut().clear_highlight();
+		e.execute(Command::ScrollViewportDown);
+		assert!(e.pin_viewport);
+		crate::input::handle_event(&mut e, &esc());
+		assert!(e.pin_viewport, "Esc must not snap the view back to the cursor");
+	}
+
+	#[test]
+	fn palette_clear_highlight() {
+		let mut e = marked();
+		e.execute(Command::ClearHighlight);
+		assert_eq!(e.buffer().highlight, None);
+		// With nothing to clear, it says nothing.
+		e.execute(Command::ClearHighlight);
+		assert_eq!(e.status_msg, None);
+	}
+
+	#[test]
+	fn clear_highlight_allowed_read_only() {
+		let mut e = marked();
+		e.read_only = true;
+		e.execute(Command::ClearHighlight);
+		assert_eq!(e.buffer().highlight, None);
+		assert_ne!(e.status_msg.as_deref(), Some("Read-only"));
+	}
+
+	#[test]
+	fn clear_highlight_is_in_the_palette() {
+		use crate::palette::items::{action_registry, action_to_command, PaletteItem};
+		let found = action_registry().into_iter().any(|item| matches!(item,
+			PaletteItem::Action { id, ref label, .. }
+				if label == "Clear highlight" && action_to_command(id) == Command::ClearHighlight));
+		assert!(found);
 	}
 }

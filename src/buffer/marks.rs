@@ -1,5 +1,5 @@
-//! Gutter marks for lines changed on disk, kept aligned with the text as
-//! the user edits.
+//! Gutter marks for lines changed on disk, and the highlighted line range
+//! a file can be opened with, kept aligned with the text as the user edits.
 
 use std::collections::BTreeMap;
 
@@ -42,14 +42,12 @@ pub fn map_line(edits: &[LineEdit], line: usize) -> (usize, bool) {
 	((line as isize + delta) as usize, false)
 }
 
-/// Re-align marks after an arbitrary edit (typing, undo, line moves,
-/// formatter) by comparing the old and new text from both ends. Marks in
-/// the changed middle survive only if it kept its line count.
-pub fn remap_by_diff(
-	marks: &BTreeMap<usize, MarkKind>,
-	old: &TextRope,
-	new: &TextRope,
-) -> BTreeMap<usize, MarkKind> {
+/// Where an arbitrary edit changed the text, found by comparing the old
+/// and new text from both ends: `(p, old_mid_end, new_mid_end)`. Lines
+/// before `p` are unchanged, old lines from `old_mid_end` on are new lines
+/// from `new_mid_end` on, and old `p..old_mid_end` became new
+/// `p..new_mid_end`.
+fn diff_span(old: &TextRope, new: &TextRope) -> (usize, usize, usize) {
 	let (on, nn) = (old.len_lines(), new.len_lines());
 	// Find the changed byte span first (memcmp speed), then settle the
 	// line boundaries with a line compare or two at each edge.
@@ -63,15 +61,26 @@ pub fn remap_by_diff(
 	while s < on - p && s < nn - p && old.line_slice(on - 1 - s) == new.line_slice(nn - 1 - s) {
 		s += 1;
 	}
-	let old_mid_end = on - s;
-	let same_len = on - s - p == nn - s - p;
+	(p, on - s, nn - s)
+}
+
+/// Re-align marks after an arbitrary edit (typing, undo, line moves,
+/// formatter) by comparing the old and new text from both ends. Marks in
+/// the changed middle survive only if it kept its line count.
+pub fn remap_by_diff(
+	marks: &BTreeMap<usize, MarkKind>,
+	old: &TextRope,
+	new: &TextRope,
+) -> BTreeMap<usize, MarkKind> {
+	let (p, old_mid_end, new_mid_end) = diff_span(old, new);
+	let same_len = old_mid_end - p == new_mid_end - p;
 	marks
 		.iter()
 		.filter_map(|(&line, &kind)| {
 			if line < p {
 				Some((line, kind))
 			} else if line >= old_mid_end {
-				Some((line + nn - on, kind))
+				Some((line + new_mid_end - old_mid_end, kind))
 			} else if same_len {
 				Some((line, kind))
 			} else {
@@ -81,24 +90,81 @@ pub fn remap_by_diff(
 		.collect()
 }
 
+/// Re-align a highlighted line range (first and last line, inclusive)
+/// after an arbitrary edit. Unlike a mark, the range keeps covering the
+/// passage when lines are added or removed inside it. The changed span
+/// runs from the first change to the last, so an end inside it is never
+/// snapped out to the span's edges, which could stretch the range over
+/// untouched lines between two distant edits. `None` when every line of
+/// the range was deleted.
+pub fn remap_range_by_diff(
+	range: (usize, usize),
+	old: &TextRope,
+	new: &TextRope,
+) -> Option<(usize, usize)> {
+	let (p, old_mid_end, new_mid_end) = diff_span(old, new);
+	if old_mid_end - p == new_mid_end - p {
+		// The changed span kept its line count: lines stay where they are.
+		return Some(range);
+	}
+	let (start, end) = range;
+	let in_mid = |line: usize| line >= p && line < old_mid_end;
+	let shift = |line: usize| line + new_mid_end - old_mid_end;
+	// Nothing of the changed span survives: lines in it are gone.
+	let span_deleted = new_mid_end == p;
+	let last_in_span = new_mid_end.saturating_sub(1);
+	if in_mid(start) && in_mid(end) {
+		if span_deleted {
+			return None;
+		}
+		// Both ends inside: keep the passage's length, inside the span.
+		let first = start.min(last_in_span);
+		return Some((first, (first + (end - start)).min(last_in_span)));
+	}
+	let start = if start < p {
+		start
+	} else if start >= old_mid_end {
+		shift(start)
+	} else if span_deleted {
+		p
+	} else {
+		start.min(last_in_span)
+	};
+	let end = if end < p {
+		end
+	} else if end >= old_mid_end {
+		shift(end)
+	} else if span_deleted {
+		p.checked_sub(1)?
+	} else {
+		(end + new_mid_end).saturating_sub(old_mid_end).clamp(p, last_in_span)
+	};
+	(start <= end).then_some((start, end))
+}
+
 impl Buffer {
-	/// Bring `change_marks` in line with edits made since they were last
-	/// aligned. Cheap when nothing changed or there are no marks.
+	/// Bring `change_marks` and `highlight` in line with edits made since
+	/// they were last aligned. Cheap when nothing changed or there are no
+	/// marks.
 	pub(crate) fn sync_change_marks(&mut self) {
 		if self.marks_version == self.version {
 			return;
 		}
-		if !self.change_marks.is_empty() {
-			if let Some(old) = self.marks_text.as_ref() {
+		if let Some(old) = self.marks_text.as_ref() {
+			if !self.change_marks.is_empty() {
 				self.change_marks = remap_by_diff(&self.change_marks, old, &self.text);
+			}
+			if let Some(range) = self.highlight {
+				self.highlight = remap_range_by_diff(range, old, &self.text);
 			}
 		}
 		self.marks_aligned();
 	}
 
-	/// Record the current text as the one `change_marks` refer to.
+	/// Record the current text as the one `change_marks` and `highlight`
+	/// refer to.
 	pub(crate) fn marks_aligned(&mut self) {
-		self.marks_text = if self.change_marks.is_empty() {
+		self.marks_text = if self.change_marks.is_empty() && self.highlight.is_none() {
 			None
 		} else {
 			Some(self.text.clone())
@@ -108,6 +174,21 @@ impl Buffer {
 
 	pub fn clear_change_marks(&mut self) {
 		self.change_marks.clear();
+		self.marks_aligned();
+	}
+
+	/// Highlight lines `first..=last` (0-based, in either order), clamped to
+	/// the buffer.
+	pub fn set_highlight(&mut self, first: usize, last: usize) {
+		self.sync_change_marks();
+		let max = self.line_count().saturating_sub(1);
+		let (a, b) = (first.min(max), last.min(max));
+		self.highlight = Some((a.min(b), a.max(b)));
+		self.marks_aligned();
+	}
+
+	pub fn clear_highlight(&mut self) {
+		self.highlight = None;
 		self.marks_aligned();
 	}
 }
@@ -124,6 +205,95 @@ mod tests {
 	}
 	fn remap(ls: &[usize], old: &str, new: &str) -> Vec<usize> {
 		keys(&remap_by_diff(&marks(ls), &TextRope::from_str(old), &TextRope::from_str(new)))
+	}
+
+	fn range(r: (usize, usize), old: &str, new: &str) -> Option<(usize, usize)> {
+		remap_range_by_diff(r, &TextRope::from_str(old), &TextRope::from_str(new))
+	}
+
+	#[test]
+	fn lines_inserted_above_shift_range() {
+		assert_eq!(range((1, 2), "a\nb\nc\nd\n", "x\ny\na\nb\nc\nd\n"), Some((3, 4)));
+	}
+
+	#[test]
+	fn newline_inside_range_grows_it() {
+		assert_eq!(range((1, 2), "a\nb\nc\nd\n", "a\nb\nb2\nc\nd\n"), Some((1, 3)));
+	}
+
+	#[test]
+	fn deleting_every_marked_line_drops_range() {
+		assert_eq!(range((1, 2), "a\nb\nc\nd\n", "a\nd\n"), None);
+	}
+
+	#[test]
+	fn edits_above_and_below_dont_swallow_the_file() {
+		// One line added after line 2 and one after line 90 of 100: the diff
+		// sees one span from 3 to 91, and the passage must not grow to it.
+		let old: String = (0..100).map(|i| format!("{i}\n")).collect();
+		let mut lines: Vec<String> = (0..100).map(|i| format!("{i}\n")).collect();
+		lines.insert(91, "new\n".into());
+		lines.insert(3, "new\n".into());
+		let new: String = lines.concat();
+		let (a, b) = range((10, 12), &old, &new).unwrap();
+		assert!(b - a <= 3 && (10..=11).contains(&a), "got ({a}, {b})");
+	}
+
+	#[test]
+	fn edit_below_leaves_range() {
+		assert_eq!(range((1, 2), "a\nb\nc\nd\n", "a\nb\nc\nd\ne\n"), Some((1, 2)));
+	}
+
+	#[test]
+	fn clear_change_marks_keeps_highlight() {
+		let mut b = Buffer::new();
+		b.text = TextRope::from_str("a\nb\nc\nd\n");
+		b.change_marks.insert(1, MarkKind::External);
+		b.set_highlight(1, 2);
+		b.clear_change_marks();
+		assert!(b.change_marks.is_empty());
+		assert_eq!(b.highlight, Some((1, 2)));
+	}
+
+	#[test]
+	fn highlight_follows_edits_through_sync() {
+		let mut b = Buffer::new();
+		b.text = TextRope::from_str("a\nb\nc\nd\n");
+		b.set_highlight(2, 3);
+		b.text = TextRope::from_str("x\na\nb\nc\nd\n");
+		b.version += 1;
+		b.sync_change_marks();
+		assert_eq!(b.highlight, Some((3, 4)));
+	}
+
+	#[test]
+	fn highlight_follows_disk_changes() {
+		use crate::buffer::merge::Change;
+		let mut b = Buffer::new();
+		b.text = TextRope::from_str("a\nb\nc\nd\n");
+		b.set_highlight(2, 3);
+		// Another program adds a line at the top.
+		b.apply_disk_changes(&[Change { mine: 0..0, theirs: "x\n".into() }], MarkKind::External);
+		assert_eq!(b.highlight, Some((3, 4)));
+	}
+
+	#[test]
+	fn disk_change_deleting_the_passage_clears_it() {
+		use crate::buffer::merge::Change;
+		let mut b = Buffer::new();
+		b.text = TextRope::from_str("a\nb\nc\nd\n");
+		b.set_highlight(1, 2);
+		// Another program deletes "b\nc\n" (chars 2..6).
+		b.apply_disk_changes(&[Change { mine: 2..6, theirs: String::new() }], MarkKind::External);
+		assert_eq!(b.highlight, None);
+	}
+
+	#[test]
+	fn set_highlight_clamps_and_orders() {
+		let mut b = Buffer::new();
+		b.text = TextRope::from_str("a\nb\nc");
+		b.set_highlight(9, 1);
+		assert_eq!(b.highlight, Some((1, 2)));
 	}
 
 	#[test]

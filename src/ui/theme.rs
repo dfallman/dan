@@ -44,6 +44,9 @@ pub struct Theme {
     /// deferred the choice.
     pub external_conflict_bg: Color,
     pub external_conflict_fg: Color,
+    /// Background of lines a file was opened with highlighted
+    /// (`dan +10-16 file`). Subtle, so syntax colours stay readable.
+    pub highlight_bg: Color,
     pub eof_marker: Color,
     pub selection_bg: Color,
     pub selection_fg: Color,
@@ -129,6 +132,7 @@ impl Theme {
                 external_change_fg: Color::AnsiValue(16),
                 external_conflict_bg: Color::Red,
                 external_conflict_fg: Color::AnsiValue(16),
+                highlight_bg: Color::Rgb { r: 0xfb, g: 0xf3, b: 0xd0 }, // pale yellow
                 eof_marker: Color::Grey,
                 selection_bg: Color::Cyan,
                 selection_fg: Color::AnsiValue(16),
@@ -201,6 +205,7 @@ impl Theme {
                 external_change_fg: Color::AnsiValue(16),
                 external_conflict_bg: Color::Red,
                 external_conflict_fg: Color::AnsiValue(16),
+                highlight_bg: Color::Rgb { r: 0x3a, g: 0x35, b: 0x22 }, // dim amber
                 eof_marker: Color::DarkGrey,
                 selection_bg: Color::Cyan,
                 selection_fg: Color::AnsiValue(16),

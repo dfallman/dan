@@ -111,6 +111,10 @@ pub struct Buffer {
 	pub pending_conflict: Option<disk::PendingConflict>,
 	/// Gutter marks for lines changed on disk, keyed by buffer line.
 	pub change_marks: std::collections::BTreeMap<usize, marks::MarkKind>,
+	/// Lines highlighted from the command line (`dan +10-16 file`): first
+	/// and last, 0-based, inclusive. Kept aligned with edits like
+	/// `change_marks`.
+	pub highlight: Option<(usize, usize)>,
 	/// Text `change_marks` were last aligned to (see `sync_change_marks`).
 	pub(crate) marks_text: Option<TextRope>,
 	/// `version` when `change_marks` were last aligned.
@@ -149,6 +153,7 @@ impl Buffer {
 			disk_missing: false,
 			pending_conflict: None,
 			change_marks: Default::default(),
+			highlight: None,
 			marks_text: None,
 			marks_version: 0,
 		}
@@ -228,6 +233,7 @@ impl Buffer {
 			disk_missing: false,
 			pending_conflict: None,
 			change_marks: Default::default(),
+			highlight: None,
 			marks_text: None,
 			marks_version: 0,
 		};

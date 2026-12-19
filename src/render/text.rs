@@ -105,12 +105,7 @@ pub fn render_wrap(
 	let opts = WrapOptions::new(tab_w, text_area_width).with_breakindent(editor.config.breakindent);
 
 	while screen_row < text_height && buf_line < line_count {
-		let is_active = highlight_active && buf_line == cursor_line;
-		let base_bg = if is_active {
-			editor.theme.active_row_bg
-		} else {
-			Color::Reset
-		};
+		let base_bg = line_bg(editor, buf_line, highlight_active && buf_line == cursor_line);
 		let skip_rows = if buf_line == editor.buffer().scroll_y {
 			editor.buffer().scroll_vrow
 		} else {
@@ -328,9 +323,8 @@ pub fn render_nowrap(
 
 	for row in 0..text_height {
 		let line_idx = editor.buffer().scroll_y + row;
-		let is_active = highlight_active && line_idx == cursor_line;
-		let base_bg = if is_active {
-			editor.theme.active_row_bg
+		let base_bg = if line_idx < line_count {
+			line_bg(editor, line_idx, highlight_active && line_idx == cursor_line)
 		} else {
 			Color::Reset
 		};
@@ -494,6 +488,16 @@ pub fn render_nowrap(
 	}
 }
 
+/// Background of a line's rows: the opened-with highlight, else the active
+/// row tint, else none. Selection and search matches are drawn over it.
+fn line_bg(editor: &Editor, line: usize, is_active: bool) -> Color {
+	match editor.buffer().highlight {
+		Some((first, last)) if (first..=last).contains(&line) => editor.theme.highlight_bg,
+		_ if is_active => editor.theme.active_row_bg,
+		_ => Color::Reset,
+	}
+}
+
 /// Gutter (fg, bg) for a buffer line: a change mark overrides the normal
 /// and active line-number colours.
 fn gutter_colors(editor: &Editor, line: usize, cursor_line: usize, base_bg: Color) -> (Color, Color) {
@@ -529,6 +533,86 @@ mod tests {
 			assert_eq!(scr.grid[w].bg, e.theme.external_change_bg, "wrap={wrap}");
 			assert_eq!(scr.grid[w].fg, e.theme.external_change_fg, "wrap={wrap}");
 			assert_eq!(scr.grid[2 * w].bg, e.theme.external_conflict_bg, "wrap={wrap}");
+		}
+	}
+
+	/// Compose a frame of `text` with `highlight` set, and return the screen
+	/// with its width and the columns the scrollbar may take.
+	fn highlighted(text: &str, highlight: (usize, usize), wrap: bool, numbers: bool) -> Editor {
+		let mut e = Editor::new();
+		e.terminal_width = 40;
+		e.terminal_height = 10;
+		e.config.wrap_lines = wrap;
+		e.config.line_numbers = numbers;
+		e.config.highlight_active = false;
+		e.buffer_mut().text = TextRope::from_str(text);
+		e.buffer_mut().set_highlight(highlight.0, highlight.1);
+		e
+	}
+	fn row_bgs(e: &mut Editor, row: usize) -> Vec<crate::frontend::Color> {
+		crate::render::compose_frame(e);
+		let scr = e.last_screen.as_ref().unwrap();
+		let w = scr.width as usize;
+		let text_end = w - e.scrollbar_columns();
+		scr.grid[row * w..row * w + text_end].iter().map(|c| c.bg).collect()
+	}
+
+	#[test]
+	fn highlight_tints_whole_rows() {
+		for wrap in [true, false] {
+			let mut e = highlighted("a\nb\nc\n", (1, 1), wrap, true);
+			let hb = e.theme.highlight_bg;
+			assert!(row_bgs(&mut e, 1).iter().all(|&bg| bg == hb), "wrap={wrap}");
+			assert!(row_bgs(&mut e, 0).iter().all(|&bg| bg != hb), "wrap={wrap}");
+			assert!(row_bgs(&mut e, 2).iter().all(|&bg| bg != hb), "wrap={wrap}");
+		}
+	}
+
+	#[test]
+	fn highlight_tints_wrapped_rows() {
+		let long = "word ".repeat(20);
+		let mut e = highlighted(&format!("a\n{long}\nc\n"), (1, 1), true, true);
+		let hb = e.theme.highlight_bg;
+		assert!(row_bgs(&mut e, 1).iter().all(|&bg| bg == hb));
+		assert!(row_bgs(&mut e, 2).iter().all(|&bg| bg == hb), "continuation row");
+	}
+
+	#[test]
+	fn selection_and_matches_draw_over_highlight() {
+		use crate::editor::commands::Command;
+		for wrap in [true, false] {
+			let mut e = highlighted("a\nbcdef\nc\n", (1, 1), wrap, false);
+			e.buffer_mut().cursors.set_cursor(1, 0);
+			e.execute(Command::SelectRight);
+			// "bcdef" starts at char 2; match "de" at chars 4..6.
+			e.buffer_mut().search_matches = vec![(0, 1), (4, 6)];
+			let bgs = row_bgs(&mut e, 1);
+			assert_eq!(bgs[0], e.theme.selection_bg, "wrap={wrap}");
+			assert!(bgs[2] == e.theme.match_bg || bgs[2] == e.theme.active_match_bg, "wrap={wrap}");
+			assert_eq!(bgs[1], e.theme.highlight_bg, "wrap={wrap}");
+		}
+	}
+
+	#[test]
+	fn change_mark_wins_in_gutter() {
+		use crate::buffer::marks::MarkKind;
+		for wrap in [true, false] {
+			let mut e = highlighted("a\nb\nc\n", (1, 1), wrap, true);
+			e.buffer_mut().change_marks.insert(1, MarkKind::External);
+			e.buffer_mut().marks_aligned();
+			let bgs = row_bgs(&mut e, 1);
+			let gutter = e.gutter_width();
+			assert_eq!(bgs[0], e.theme.external_change_bg, "wrap={wrap}");
+			assert_eq!(bgs[gutter + 1], e.theme.highlight_bg, "wrap={wrap}");
+		}
+	}
+
+	#[test]
+	fn highlight_without_line_numbers() {
+		for wrap in [true, false] {
+			let mut e = highlighted("a\nb\nc\n", (1, 1), wrap, false);
+			let hb = e.theme.highlight_bg;
+			assert!(row_bgs(&mut e, 1).iter().all(|&bg| bg == hb), "wrap={wrap}");
 		}
 	}
 

@@ -352,6 +352,70 @@ pub(crate) struct CliArgs {
 	pub read_only: bool,
 	/// The file to open, if any.
 	pub file: Option<String>,
+	/// `+N`, `+N,C`, or `+N-M`: where to open the file.
+	pub position: Option<Position>,
+}
+
+/// A place to open a file at, as typed on the command line: 1-based and not
+/// yet clamped to the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Position {
+	pub line: usize,
+	pub column: Option<usize>,
+	/// Last line of a range (`N-M`), as typed: it may come before `line`.
+	pub end_line: Option<usize>,
+}
+
+/// A run of ASCII digits as a number; anything else, or too big, is `None`.
+fn digits(s: &str) -> Option<usize> {
+	if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+		return None;
+	}
+	s.parse().ok()
+}
+
+/// `N` or `N-M`, and `N<col_sep>C` when a column separator is given.
+fn parse_position_spec(s: &str, col_sep: Option<char>) -> Option<Position> {
+	if let Some((a, b)) = s.split_once('-') {
+		return Some(Position { line: digits(a)?, column: None, end_line: Some(digits(b)?) });
+	}
+	if let Some((a, b)) = col_sep.and_then(|sep| s.split_once(sep)) {
+		return Some(Position { line: digits(a)?, column: Some(digits(b)?), end_line: None });
+	}
+	Some(Position { line: digits(s)?, column: None, end_line: None })
+}
+
+/// `+N`, `+N,C`, or `+N-M`, the vim/nano form `$EDITOR` callers use.
+pub(crate) fn parse_plus_position(arg: &str) -> Option<Position> {
+	parse_position_spec(arg.strip_prefix('+')?, Some(','))
+}
+
+/// Split a `:N`, `:N:C`, or `:N-M` suffix (with one optional trailing `:`,
+/// as compilers print it) off a file argument, the form clickable
+/// `path:line` references take. Only when the file as written doesn't exist
+/// and the path without the suffix does, so a real `notes:2` still opens as
+/// itself and nothing that worked before changes meaning.
+pub(crate) fn split_position_suffix(arg: &str, exists: impl Fn(&Path) -> bool) -> (String, Option<Position>) {
+	let unchanged = (arg.to_string(), None);
+	if exists(Path::new(arg)) {
+		return unchanged;
+	}
+	let trimmed = arg.strip_suffix(':').unwrap_or(arg);
+	let Some((rest, last)) = trimmed.rsplit_once(':') else { return unchanged };
+	// `path:N:C` first, then `path:N` or `path:N-M`.
+	let mut found = None;
+	if let Some((path, n)) = rest.rsplit_once(':') {
+		if let (Some(line), Some(col)) = (digits(n), digits(last)) {
+			found = Some((path, Position { line, column: Some(col), end_line: None }));
+		}
+	}
+	if found.is_none() {
+		found = parse_position_spec(last, None).map(|pos| (rest, pos));
+	}
+	match found {
+		Some((path, pos)) if exists(Path::new(path)) => (path.to_string(), Some(pos)),
+		_ => unchanged,
+	}
 }
 
 /// Parse the arguments after the program name. `--gui` and `--read-only`
@@ -359,7 +423,9 @@ pub(crate) struct CliArgs {
 /// `--read-only` can't silently open the file editable. The first other
 /// argument is the file, and later ones are ignored. `--` ends the flags:
 /// the argument after it is the file, whatever it looks like. An unknown
-/// `--flag` is taken as a file name, as it always was.
+/// `--flag` is taken as a file name, as it always was. A `+N`, `+N,C`, or
+/// `+N-M` argument is the position to open at (the last one wins); a `+…`
+/// that isn't one is a file name.
 pub(crate) fn parse_args(args: &[String]) -> CliArgs {
 	let mut cli = CliArgs::default();
 	let mut it = args.iter();
@@ -367,6 +433,7 @@ pub(crate) fn parse_args(args: &[String]) -> CliArgs {
 		match arg.as_str() {
 			"--gui" => cli.gui = true,
 			"--read-only" => cli.read_only = true,
+			a if parse_plus_position(a).is_some() => cli.position = parse_plus_position(a),
 			"--" => {
 				if cli.file.is_none() {
 					cli.file = it.next().cloned();
@@ -389,10 +456,16 @@ pub(crate) fn parse_args(args: &[String]) -> CliArgs {
 pub(crate) fn open_from_args(editor: &mut Editor, cli: &CliArgs) -> Result<(), String> {
 	editor.read_only = cli.read_only;
 	if let Some(arg) = cli.file.as_deref() {
+		// A `+42` given as well wins over a `:42` suffix.
+		let (file, suffix_position) = resolve_file_arg(arg);
+		let arg = file.as_str();
 		let path = Path::new(arg);
 		if path.exists() {
 			if let Err(e) = editor.open_file(path) {
 				return Err(format!("dan: Could not open '{}': {}", path.display(), e));
+			}
+			if let Some(position) = cli.position.or(suffix_position) {
+				open_at_position(editor, position);
 			}
 		} else if cli.read_only {
 			// Nothing to view, and a read-only session can't create it.
@@ -419,6 +492,35 @@ pub(crate) fn open_from_args(editor: &mut Editor, cli: &CliArgs) -> Result<(), S
 		editor.execute(crate::editor::commands::Command::PaletteOpen);
 	}
 	Ok(())
+}
+
+/// `split_position_suffix` against the disk: the stripped path must be a
+/// file, so `dan src:3` with a folder `src` still names a new file `src:3`.
+fn resolve_file_arg(arg: &str) -> (String, Option<Position>) {
+	split_position_suffix(arg, |p| p.is_file())
+}
+
+/// Put the cursor at `position` in the active buffer, highlight its line or
+/// range, and scroll it into the middle of the view. Clamped to the file:
+/// past the end means the last line with text, and a reversed range is
+/// turned around.
+fn open_at_position(editor: &mut Editor, position: Position) {
+	let buf = editor.buffer();
+	let mut last_line = buf.line_count().saturating_sub(1);
+	// The empty "line" after a final newline is not one the user would name.
+	if last_line > 0 && buf.text.line_len_chars(last_line) == 0 {
+		last_line -= 1;
+	}
+	let to_index = |n: usize| n.saturating_sub(1).min(last_line);
+	let line = to_index(position.line);
+	let end = position.end_line.map_or(line, to_index);
+	let (first, last) = (line.min(end), line.max(end));
+	let col = position.column.map_or(0, |c| c.saturating_sub(1));
+	let buf = editor.buffer_mut();
+	buf.cursors.set_cursor(first, col);
+	buf.clamp_cursors();
+	buf.set_highlight(first, last);
+	editor.reveal_lines(first, last);
 }
 
 /// End-of-session cleanup shared by every frontend, once the loop has ended.
@@ -536,7 +638,7 @@ mod cli_tests {
 
 	#[test]
 	fn flags_in_either_order() {
-		let want = CliArgs { gui: true, read_only: true, file: Some("f.md".into()) };
+		let want = CliArgs { gui: true, read_only: true, file: Some("f.md".into()), ..Default::default() };
 		assert_eq!(p(&["--gui", "--read-only", "f.md"]), want);
 		assert_eq!(p(&["--read-only", "--gui", "f.md"]), want);
 	}
@@ -550,7 +652,7 @@ mod cli_tests {
 
 	#[test]
 	fn flags_after_the_file_still_count() {
-		let want = CliArgs { gui: true, read_only: true, file: Some("f.md".into()) };
+		let want = CliArgs { gui: true, read_only: true, file: Some("f.md".into()), ..Default::default() };
 		assert_eq!(p(&["f.md", "--read-only", "--gui"]), want);
 		assert_eq!(p(&["--gui", "f.md", "--read-only"]), want);
 		// After `--` everything is a name, and only the first one is the file.
@@ -577,5 +679,223 @@ mod cli_tests {
 		let mut e = Editor::new();
 		open_from_args(&mut e, &CliArgs { read_only: true, ..Default::default() }).unwrap();
 		assert!(e.read_only);
+	}
+
+	#[test]
+	fn plus_forms() {
+		assert_eq!(parse_plus_position("+42"), Some(Position { line: 42, column: None, end_line: None }));
+		assert_eq!(parse_plus_position("+42,5"), Some(Position { line: 42, column: Some(5), end_line: None }));
+		assert_eq!(parse_plus_position("+10-16"), Some(Position { line: 10, column: None, end_line: Some(16) }));
+		for bad in ["+", "+x", "+4a", "+-3", "+1,", "42", "+1,2-3"] {
+			assert_eq!(parse_plus_position(bad), None, "{bad}");
+		}
+	}
+
+	#[test]
+	fn plus_arg_anywhere_and_after_double_dash_is_a_file() {
+		let c = p(&["+12", "--read-only", "f.rs"]);
+		assert_eq!((c.file.as_deref(), c.position.map(|p| p.line), c.read_only), (Some("f.rs"), Some(12), true));
+		assert_eq!(p(&["f.rs", "+12"]).position.map(|p| p.line), Some(12));
+		let d = p(&["--", "+12"]);
+		assert_eq!((d.file.as_deref(), d.position), (Some("+12"), None));
+	}
+
+	#[test]
+	fn colon_suffix_forms() {
+		let only_main = |p: &Path| p == Path::new("src/main.rs");
+		assert_eq!(split_position_suffix("src/main.rs:42", only_main).1.map(|p| p.line), Some(42));
+		assert_eq!(split_position_suffix("src/main.rs:42:5:", only_main).1.and_then(|p| p.column), Some(5));
+		assert_eq!(split_position_suffix("src/main.rs:10-16", only_main).1.and_then(|p| p.end_line), Some(16));
+		assert_eq!(split_position_suffix("src/main.rs:10-16", only_main).0, "src/main.rs");
+	}
+
+	#[test]
+	fn colon_suffix_respects_real_files() {
+		// The file as written exists: open it as itself.
+		assert_eq!(split_position_suffix("notes:2", |_| true), ("notes:2".into(), None));
+		// Neither exists: unchanged, so a new buffer named `notes:2` as today.
+		assert_eq!(split_position_suffix("notes:2", |_| false), ("notes:2".into(), None));
+		// Windows drive letters are not positions.
+		assert_eq!(split_position_suffix(r"C:\x", |p| p == Path::new("C")).1, None);
+	}
+
+	/// A temp file, removed when dropped.
+	struct TempFile(std::path::PathBuf);
+	impl TempFile {
+		fn new(tag: &str, text: &str) -> Self {
+			let path = std::env::temp_dir().join(format!("dan-open-at-{tag}-{}.txt", std::process::id()));
+			std::fs::write(&path, text).unwrap();
+			TempFile(path)
+		}
+	}
+	impl std::ops::Deref for TempFile {
+		type Target = std::path::Path;
+		fn deref(&self) -> &std::path::Path {
+			&self.0
+		}
+	}
+	impl Drop for TempFile {
+		fn drop(&mut self) {
+			let _ = std::fs::remove_file(&self.0);
+		}
+	}
+	/// A temp file of `n` numbered lines, each ending in a newline.
+	fn numbered_file(tag: &str, n: usize) -> TempFile {
+		TempFile::new(tag, &(1..=n).map(|i| format!("line {i}\n")).collect::<String>())
+	}
+	/// A known 80×24 editor, read-only so tests leave no swap files.
+	fn sized_editor() -> Editor {
+		let mut e = Editor::new();
+		e.terminal_width = 80;
+		e.terminal_height = 24;
+		e.config.wrap_lines = false;
+		e.config.line_numbers = false;
+		e.config.scroll_off = 5;
+		e.config.scrollbar = "none".to_string();
+		e.read_only = true;
+		e
+	}
+	fn open_at(e: &mut Editor, file: &std::path::Path, plus: &str) {
+		let cli = CliArgs {
+			read_only: e.read_only,
+			file: Some(file.display().to_string()),
+			position: parse_plus_position(plus),
+			..Default::default()
+		};
+		open_from_args(e, &cli).unwrap();
+	}
+	fn cursor(e: &Editor) -> (usize, usize) {
+		let c = e.buffer().cursors.cursor();
+		(c.line, c.col)
+	}
+
+	#[test]
+	fn colon_suffix_needs_a_file_not_a_folder() {
+		let dir = std::env::temp_dir();
+		let arg = format!("{}:3", dir.display());
+		assert_eq!(resolve_file_arg(&arg), (arg.clone(), None));
+	}
+
+	#[test]
+	fn plus_wins_over_colon_suffix() {
+		let f = numbered_file("both", 20);
+		let mut e = sized_editor();
+		let cli = CliArgs {
+			read_only: true,
+			file: Some(format!("{}:3", f.display())),
+			position: parse_plus_position("+5"),
+			..Default::default()
+		};
+		open_from_args(&mut e, &cli).unwrap();
+		assert!(crate::utils::same_file(e.buffer().file_path.as_deref().unwrap(), &f));
+		assert_eq!(cursor(&e).0, 4);
+	}
+
+	#[test]
+	fn opens_at_line_and_column() {
+		let f = numbered_file("col", 40);
+		let mut e = sized_editor();
+		open_at(&mut e, &f, "+12,3");
+		assert_eq!(cursor(&e), (11, 2));
+		assert_eq!(e.buffer().highlight, Some((11, 11)));
+	}
+
+	#[test]
+	fn opens_range_centred() {
+		let f = numbered_file("centre", 40);
+		let mut e = sized_editor();
+		open_at(&mut e, &f, "+20-24");
+		assert_eq!(cursor(&e).0, 19);
+		assert_eq!(e.buffer().highlight, Some((19, 23)));
+		crate::render::compose_frame(&mut e);
+		let rows = e.scrollbar_track_rows();
+		let want = 19 - (rows - 5) / 2;
+		let got = e.buffer().scroll_y;
+		assert!(got.abs_diff(want) <= 1, "scroll_y {got}, want about {want}");
+		assert!(got <= 19 && 23 < got + rows);
+	}
+
+	#[test]
+	fn colon_suffix_opens_stripped_file() {
+		let f = numbered_file("colon", 10);
+		let mut e = sized_editor();
+		e.read_only = false;
+		let cli = CliArgs { file: Some(format!("{}:5", f.display())), ..Default::default() };
+		open_from_args(&mut e, &cli).unwrap();
+		assert!(crate::utils::same_file(e.buffer().file_path.as_deref().unwrap(), &f));
+		assert_eq!(cursor(&e).0, 4);
+		assert_eq!(e.buffer().highlight, Some((4, 4)));
+		if let Some(swp) = e.buffer().swp_path.clone() {
+			crate::recovery::cleanup_swap(&swp);
+		}
+	}
+
+	#[test]
+	fn position_past_end_clamps() {
+		let f = numbered_file("clamp", 20);
+		let mut e = sized_editor();
+		open_at(&mut e, &f, "+9999");
+		// The last line with text, not the empty line after the final newline.
+		assert_eq!(cursor(&e).0, 19);
+		assert_eq!(e.buffer().highlight, Some((19, 19)));
+		let mut e = sized_editor();
+		open_at(&mut e, &f, "+0");
+		assert_eq!(cursor(&e).0, 0);
+		let mut e = sized_editor();
+		open_at(&mut e, &f, "+30-10");
+		assert_eq!(e.buffer().highlight, Some((9, 19)));
+	}
+
+	#[test]
+	fn column_clamps_to_line_length() {
+		let f = numbered_file("colclamp", 3);
+		let mut e = sized_editor();
+		open_at(&mut e, &f, "+1,500");
+		assert_eq!(cursor(&e), (0, "line 1".len()));
+	}
+
+	#[test]
+	fn position_on_new_file_ignored() {
+		let mut e = sized_editor();
+		e.read_only = false;
+		let path = std::env::temp_dir().join(format!("dan-open-at-missing-{}.txt", std::process::id()));
+		let _ = std::fs::remove_file(&path);
+		let cli = CliArgs { file: Some(path.display().to_string()), position: parse_plus_position("+3"), ..Default::default() };
+		open_from_args(&mut e, &cli).unwrap();
+		assert_eq!(e.buffer().highlight, None);
+		assert_eq!(cursor(&e), (0, 0));
+		if let Some(swp) = e.buffer().swp_path.clone() {
+			crate::recovery::cleanup_swap(&swp);
+		}
+	}
+
+	#[test]
+	fn tall_range_starts_near_top() {
+		let f = numbered_file("tall", 40);
+		let mut e = sized_editor();
+		e.config.scroll_off = 0;
+		open_at(&mut e, &f, "+2-39");
+		assert_eq!(e.buffer().scroll_y, 0);
+		let mut e = sized_editor();
+		e.config.scroll_off = 0;
+		open_at(&mut e, &f, "+10-39");
+		assert_eq!(e.buffer().scroll_y, 7, "line 10 sits two rows below the top");
+		crate::render::compose_frame(&mut e);
+		assert_eq!(e.buffer().scroll_y, 7, "the first frame keeps it");
+	}
+
+	#[test]
+	fn wrapped_lines_count_as_rows_when_centring() {
+		let mut e = sized_editor();
+		e.config.wrap_lines = true;
+		// 30 lines, each two screen rows wide at 80 columns.
+		let long = "x".repeat(120);
+		let path = TempFile::new("wrap", &format!("{long}\n").repeat(30));
+		open_at(&mut e, &path, "+20");
+		let rows = e.scrollbar_track_rows();
+		// Line 19 (2 rows) centred: (rows - 2) / 2 rows above it, 2 per line.
+		let above = (rows - 2) / 2;
+		assert_eq!(e.buffer().scroll_y, 19 - above.div_ceil(2));
+		assert_eq!(e.buffer().scroll_vrow, above % 2);
 	}
 }

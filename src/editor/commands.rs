@@ -155,6 +155,8 @@ pub enum Command {
 	OpenContainingFolder,
 	ShowBufferInfo,
 	ClearChangeMarks,
+	/// Drop the highlight a file was opened with (Esc, or the palette).
+	ClearHighlight,
 
 	// -- Format / Encoding --
 	IndentSpaces,
@@ -234,7 +236,7 @@ impl Command {
 			| PaletteClick { .. } | PaletteCloseBuffer
 			| PaletteClosePromptDiscard | PaletteClosePromptCancel
 			| CopyPathAbs | CopyPathRel | RevealInFinder | OpenContainingFolder
-			| ShowBufferInfo | ClearChangeMarks
+			| ShowBufferInfo | ClearChangeMarks | ClearHighlight
 			| IndentSpaces | IndentTabs | TabWidth(_)
 			| ToggleWrap | ToggleWhitespace | ToggleHelp | ToggleSyntax | ToggleLineNumbers
 			| ReloadConfiguration | ShowRecentFiles | ShowVersion

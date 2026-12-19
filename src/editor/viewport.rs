@@ -45,6 +45,47 @@ impl Editor {
 		let text = buf.text.line(line_idx);
 		buf.wrap_cache.wrap_points_cached(line_idx, &text, opts).len()
 	}
+
+	/// Scroll the active buffer so lines `first..=last` sit centred in the
+	/// text rows. A passage too tall for that starts a few rows below the
+	/// top instead (at least the scroll-off the first frame will enforce),
+	/// so there's context above it. Counts wrapped rows.
+	pub(crate) fn reveal_lines(&mut self, first: usize, last: usize) {
+		let rows = self.scrollbar_track_rows();
+		if rows == 0 {
+			return;
+		}
+		let height = |e: &mut Editor, line: usize| {
+			if e.config.wrap_lines { e.cached_visual_height(line).max(1) } else { 1 }
+		};
+		let mut passage = 0;
+		for line in first..=last {
+			passage += height(self, line);
+			if passage > rows {
+				break;
+			}
+		}
+		// The first frame keeps the cursor `scroll_off` rows from the edge
+		// (none on short screens; see `render::compose`).
+		let scroll_off = if self.terminal_height <= 20 { 0 } else { self.config.scroll_off };
+		let context = scroll_off.max(2);
+		let centred = rows.saturating_sub(passage) / 2;
+		let mut need = if passage <= rows && centred >= context { centred } else { context };
+		let (mut top, mut vrow) = (first, 0);
+		while need > 0 && top > 0 {
+			top -= 1;
+			let h = height(self, top);
+			if h >= need {
+				vrow = h - need;
+				need = 0;
+			} else {
+				need -= h;
+			}
+		}
+		let buf = self.buffer_mut();
+		buf.scroll_y = top;
+		buf.scroll_vrow = vrow;
+	}
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 # dan
 **Dan is a modern terminal text editor built for performance, safety, and security** 
 
-Dan is modeless and multi-platform: it works on macOS, Linux, and Windows. It's intuitive and easy to use, and, despite being [highly configurable](#configuration) and [advanced under the hood](#features), needs neither dotfile nor Ph.D. to get started. Just [Install Dan](#installation) and start editing: `dan ~/my-file.txt`. It uses [familiar keyboard shortcuts](#keyboard-shortcuts) and [sensible defaults](#configuration). Press `Ctrl-H` for help. Rather have a window than a terminal? `dan --gui` opens Dan in [a window of its own](#window-mode-experimental). Only want to look? `dan --read-only <file>` opens it for [viewing only](#read-only-mode).
+Dan is modeless and multi-platform: it works on macOS, Linux, and Windows. It's intuitive and easy to use, and, despite being [highly configurable](#configuration) and [advanced under the hood](#features), needs neither dotfile nor Ph.D. to get started. Just [Install Dan](#installation) and start editing: `dan ~/my-file.txt`. It uses [familiar keyboard shortcuts](#keyboard-shortcuts) and [sensible defaults](#configuration). Press `Ctrl-H` for help. Rather have a window than a terminal? `dan --gui` opens Dan in [a window of its own](#window-mode-experimental). Only want to look? `dan --read-only <file>` opens it for [viewing only](#read-only-mode). Need a particular place? `dan file:42` or `dan +42 file` [opens it at that line](#opening-at-a-line).
 
 <p align="center">
     <img width="800" alt="Dan" src="https://github.com/user-attachments/assets/a872bf6d-98a2-46c6-b18d-837a5d355c8d" />
@@ -580,6 +580,15 @@ Formatter output and errors are shown in the status bar.
 ## Read-only mode
 
 `dan --read-only <file>` opens a file for viewing only. You can scroll, search, select, and copy as usual, but nothing in that session can be edited or saved: typing, paste, undo, Save, and Save As are refused with a "Read-only" message, and the status bar says `Read-only` where it normally says `Edit`. Every file you open from the palette in that session is read-only too, and there's no way to switch it off from inside Dan. A read-only session writes no swap file and still follows the file if it changes on disk. Combine it with `--gui` to view in a window: `dan --gui --read-only <file>`.
+
+## Opening at a line
+
+Dan can open a file at a line, a column, or a range of lines, in either of the two forms other tools use:
+
+- `dan +42 file`, `dan +42,5 file` (line 42, column 5), or `dan +10-16 file` (lines 10 to 16). This is the form tools that run `$EDITOR +N file` use, such as git and many command-line programs.
+- `dan file:42`, `dan file:42:5`, or `dan file:10-16`. This is the form compilers, grep, and clickable `path:line` links print, and a trailing `:` is fine.
+
+Dan puts the cursor on the line, scrolls it to the middle of the screen, and tints the line or range so you can find it again after you scroll away. The tint follows the text as you edit, and stays until you press `Esc` or run **Clear highlight** from the palette. Lines are counted from 1, and a line past the end opens at the last line. A file whose name really ends in `:42` still opens as itself: Dan only reads the suffix as a line when no file has that exact name. The position works with `--read-only` and `--gui` too: `dan --read-only notes.md:10-16`.
 
 ## Window mode (experimental)
 

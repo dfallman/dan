@@ -222,6 +222,13 @@ impl Editor {
 		self.set_status("Change marks cleared");
 	}
 
+	/// Silent: Esc sends this on every press in plain editing.
+	pub(crate) fn cmd_clear_highlight(&mut self) {
+		if self.buffer().highlight.is_some() {
+			self.buffer_mut().clear_highlight();
+		}
+	}
+
 	pub(crate) fn cmd_show_buffer_info(&mut self) {
 		let path = self.buffer().file_path.as_ref()
 			.map(|p| p.display().to_string())

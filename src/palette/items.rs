@@ -61,7 +61,7 @@ pub enum ActionId {
     // New commands added in Task 22+; declared here to seed the registry shape.
     NewBuffer,
     OpenFile, ReloadBuffer, CloseBuffer, CloseOthers, CloseAll, SaveAll,
-    CopyPathAbs, CopyPathRel, RevealInFinder, OpenContainingFolder, ShowBufferInfo, ClearChangeMarks,
+    CopyPathAbs, CopyPathRel, RevealInFinder, OpenContainingFolder, ShowBufferInfo, ClearChangeMarks, ClearHighlight,
     IndentSpaces, IndentTabs, TabWidth2, TabWidth4, TabWidth8,
     LineEndingsLF, LineEndingsCRLF,
     TrimTrailingWhitespace, ConvertTabsToSpaces, ConvertSpacesToTabs,
@@ -117,6 +117,7 @@ pub fn action_to_command(id: ActionId) -> Command {
         OpenContainingFolder => Command::OpenContainingFolder,
         ShowBufferInfo => Command::ShowBufferInfo,
         ClearChangeMarks => Command::ClearChangeMarks,
+        ClearHighlight => Command::ClearHighlight,
         // Task 24: format/encoding commands
         IndentSpaces => Command::IndentSpaces,
         IndentTabs => Command::IndentTabs,
@@ -188,6 +189,7 @@ pub fn action_registry() -> Vec<PaletteItem> {
         (OpenContainingFolder, "Open containing folder", None),
         (ShowBufferInfo, "Show buffer info", None),
         (ClearChangeMarks, "Clear change marks", None),
+        (ClearHighlight, "Clear highlight", None),
         (IndentSpaces, "Indent: spaces", None),
         (IndentTabs, "Indent: tabs", None),
         (TabWidth2, "Tab width: 2", None),

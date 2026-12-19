@@ -59,6 +59,18 @@ impl Buffer {
 		}
 		let last = self.text.len_lines().saturating_sub(1);
 		self.change_marks = marks.into_iter().map(|(l, k)| (l.min(last), k)).collect();
+		if let Some((first, end)) = self.highlight {
+			// Every highlighted line deleted by one edit: drop the highlight.
+			let deleted = edits.iter().any(|e| {
+				e.new_lines == 0 && first >= e.start && end < e.start + e.old_lines
+			});
+			self.highlight = if deleted {
+				None
+			} else {
+				let (a, b) = (map_line(&edits, first).0.min(last), map_line(&edits, end).0.min(last));
+				Some((a.min(b), a.max(b)))
+			};
+		}
 		self.marks_aligned();
 	}
 

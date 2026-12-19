@@ -369,8 +369,8 @@ fn map_key(key: &KeyEvent) -> Command {
 		// F7 = open search (works even when Ctrl+F is intercepted by the terminal)
 		KeyCode::F(7) => Command::SearchForward,
 
-		// Escape cancels selection
-		KeyCode::Esc => Command::Noop,
+		// Esc clears the highlight a file was opened with, if any.
+		KeyCode::Esc => Command::ClearHighlight,
 
 		_ => Command::Noop,
 	}
@@ -514,7 +514,7 @@ mod tests {
 			("char a", key(KeyCode::Char('a'), M::NONE), Mode::Editing, Command::InsertChar('a')),
 			("char é", key(KeyCode::Char('é'), M::NONE), Mode::Editing, Command::InsertChar('é')),
 			("f7 search", key(KeyCode::F(7), M::NONE), Mode::Editing, Command::SearchForward),
-			("esc noop", key(KeyCode::Esc, M::NONE), Mode::Editing, Command::Noop),
+			("esc clears highlight", key(KeyCode::Esc, M::NONE), Mode::Editing, Command::ClearHighlight),
 			// Shift+arrow selection
 			("shift+left", key(KeyCode::Left, M::SHIFT), Mode::Editing, Command::SelectLeft),
 			("shift+right", key(KeyCode::Right, M::SHIFT), Mode::Editing, Command::SelectRight),
